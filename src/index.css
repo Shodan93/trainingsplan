@@ -24,6 +24,11 @@ body {
 /* Safe-area helpers for mobile (notch / home indicator) */
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .pb-safe { padding-bottom: calc(env(safe-area-inset-bottom) + 0px); }
+/* Safe-area-Padding nur ab md (Desktop/Tablet): für Leisten, die auf Mobil
+   über der Bottom-Nav sitzen (dort zahlt die Nav das Safe-Area-Padding). */
+@media (min-width: 768px) {
+  .md-pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+}
 
 @layer components {
   .card {

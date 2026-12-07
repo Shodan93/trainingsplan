@@ -17,11 +17,24 @@ kein Client-Zugriff). **Keine Keys in diesem Repo.**
    (Key steht in `app_secrets` unter `mcp_key`)
 3. Keine OAuth-Konfiguration nötig.
 
-Tools: get_overview, get_plan, update_exercise (auch Übungstausch via `new_name`),
-add_exercise, remove_exercise, log_calories, log_ingredients (Kochen: Zutaten
-mit recherchierten kcal/Makros, optional als Mahlzeit speichern), get_calories,
-list_meals, log_saved_meal, log_weight, get_weight, list_workouts.
-Jedes Tool nimmt `user: "david" | "svenja"`.
+Tools (v2 – Vollzugriff), jedes nimmt `user: "david" | "svenja"`:
+
+- **Überblick/Plan:** get_overview, get_plan, update_exercise (auch Übungstausch
+  via `new_name`), add_exercise, remove_exercise, move_exercise,
+  add_plan_day, update_plan_day, remove_plan_day
+- **Krafttraining:** list_workouts, get_workout (Sätze mit Kurz-IDs),
+  update_workout, delete_workout, update_set, delete_sets, exercise_history,
+  get_stats, set_weekly_target
+- **Ausdauer:** list_cardio, log_cardio, update_cardio, delete_cardio
+- **Kalorien:** log_calories, log_ingredients, get_calories, list_calorie_logs
+  (Kurz-IDs), update_calorie_log, delete_calorie_logs, get_calorie_settings,
+  set_calorie_target
+- **Mahlzeiten:** save_meal, list_meals, log_saved_meal (anteilig via
+  `portion`), update_meal, delete_meal
+- **Gewicht/Maße:** log_weight, get_weight, update_weight, delete_weight,
+  log_measurement, list_measurements, delete_measurement
+- **Sonstiges:** list_diary, write_diary, delete_diary, list_goals, set_goal,
+  delete_goal, get_settings, update_settings
 
 Key rotieren: neuen Wert in `app_secrets.name='mcp_key'` schreiben und die
 Connector-URL bei beiden Nutzern aktualisieren.

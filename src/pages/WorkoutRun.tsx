@@ -68,7 +68,6 @@ export default function WorkoutRun() {
   // Validierung / Abschluss
   const [repHint, setRepHint] = useState<string | null>(null)
   const [incomplete, setIncomplete] = useState<{ index: number; name: string; color: string; missing: number }[] | null>(null)
-  const [nextWarn, setNextWarn] = useState(false)
 
   // Post-Workout-Tagebuch
   const [mood, setMood] = useState<number | null>(null)
@@ -325,13 +324,7 @@ export default function WorkoutRun() {
   const totalSets = exs.reduce((a, e) => a + e.sets, 0)
   const doneSets = Object.values(rows).flat().filter(r => r.completed).length
 
-  function gotoNext() { setNextWarn(false); setIdx(i => i + 1); window.scrollTo(0, 0) }
-  function tryNext() {
-    const list = rows[ex.id] ?? []
-    const allDone = list.length > 0 && list.every(r => r.completed)
-    if (!allDone) { setNextWarn(true); return }
-    gotoNext()
-  }
+  function gotoNext() { setIdx(i => i + 1); window.scrollTo(0, 0) }
 
   function requestFinish() {
     const miss = exs
@@ -416,7 +409,7 @@ export default function WorkoutRun() {
       </header>
 
       {/* Exercise body */}
-      <main className="flex-1 px-4 py-4 pb-40 overflow-y-auto">
+      <main className="flex-1 px-4 py-4 pb-56 md:pb-40 overflow-y-auto">
         <p className="text-xs text-white/40">Übung {idx + 1} / {exs.length}</p>
         <h1 className="text-2xl font-bold flex items-center gap-2.5 mt-1">
           <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
@@ -509,13 +502,13 @@ export default function WorkoutRun() {
         <div className="flex gap-2 mt-6">
           <button className="btn-ghost flex-1" disabled={idx === 0} onClick={() => { setIdx(i => i - 1); window.scrollTo(0, 0) }}>← Zurück</button>
           {idx < exs.length - 1
-            ? <button className="btn-primary flex-1" onClick={tryNext}>Nächste →</button>
+            ? <button className="btn-primary flex-1" onClick={gotoNext}>Nächste →</button>
             : <button className="btn-accent flex-1" onClick={requestFinish}>Training beenden ✓</button>}
         </div>
       </main>
 
-      {/* Rest timer bar */}
-      <div className="fixed bottom-0 inset-x-0 z-20 bg-surface/95 backdrop-blur border-t border-white/10 pb-safe">
+      {/* Rest timer bar – auf Mobil über der Bottom-Nav, ab md am unteren Rand */}
+      <div className="fixed inset-x-0 z-20 bg-surface/95 backdrop-blur border-t border-white/10 bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-0 md-pb-safe">
         <div className="px-4 py-3 max-w-2xl mx-auto">
           {restLeft !== null ? (
             <div className="flex items-center gap-3">
@@ -552,19 +545,6 @@ export default function WorkoutRun() {
             </div>
             <p className="text-xs text-white/45">Sätze fügst du direkt in der Übung mit „+ Satz" / „− Satz" hinzu oder entfernst sie. Änderungen gelten auch für deinen Plan.</p>
             <button className="btn-primary w-full" onClick={saveName}>Speichern</button>
-          </div>
-        </Modal>
-      )}
-
-      {/* Warnung beim Weiterklicken (Übung nicht komplett) */}
-      {nextWarn && (
-        <Modal open onClose={() => setNextWarn(false)} title="Übung noch nicht fertig">
-          <div className="space-y-4">
-            <p className="text-white/75"><b>{ex.name}</b> ist noch nicht komplett ausgefüllt und abgehakt. Trotzdem zur nächsten Übung?</p>
-            <div className="flex gap-2">
-              <button className="btn-primary flex-1" onClick={() => setNextWarn(false)}>Hier bleiben</button>
-              <button className="btn-ghost flex-1" onClick={gotoNext}>Trotzdem weiter</button>
-            </div>
           </div>
         </Modal>
       )}

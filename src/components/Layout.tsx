@@ -42,13 +42,41 @@ export function SegmentRow({ children }: { children: ReactNode }) {
   )
 }
 
+// Mobile Haupt-Navigation (4 Daumen-Tabs), auch während eines laufenden Trainings sichtbar
+function MobileNav({ pathname }: { pathname: string }) {
+  return (
+    <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/95 backdrop-blur border-t border-white/10 pb-safe">
+      <div className="flex">
+        {TABS.map(({ to, label, Icon, isActive }) => (
+          <NavLink key={to} to={to}
+            className={cls(
+              'flex-1 flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium transition',
+              isActive(pathname) ? 'text-primary' : 'text-white/40'
+            )}>
+            <Icon />
+            {label}
+          </NavLink>
+        ))}
+      </div>
+    </nav>
+  )
+}
+
 export default function Layout({ children }: { children: ReactNode }) {
   const { profile } = useAuth()
   const loc = useLocation()
-  // Workout-Modus & Live-Puls laufen fokussiert ohne Navigation drumherum
-  const fullscreen = loc.pathname.startsWith('/workout/run') || loc.pathname === '/ausdauer/live'
-
-  if (fullscreen) return <>{children}</>
+  // Live-Puls läuft fokussiert ohne Navigation drumherum
+  if (loc.pathname === '/ausdauer/live') return <>{children}</>
+  // Laufendes Krafttraining: Seite behält ihr eigenes Layout (Header, Pause-Leiste),
+  // aber die Navigation bleibt sichtbar, damit man z. B. kurz zu Gewicht/Kalorien kann.
+  if (loc.pathname.startsWith('/workout/run')) {
+    return (
+      <>
+        {children}
+        <MobileNav pathname={loc.pathname} />
+      </>
+    )
+  }
 
   const showGymSegments = GYM_PATHS.includes(loc.pathname) && loc.pathname !== '/workout'
 
@@ -101,20 +129,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       )}
 
       {/* Mobile bottom nav – 4 Daumen-Tabs */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/95 backdrop-blur border-t border-white/10 pb-safe">
-        <div className="flex">
-          {TABS.map(({ to, label, Icon, isActive }) => (
-            <NavLink key={to} to={to}
-              className={cls(
-                'flex-1 flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium transition',
-                isActive(loc.pathname) ? 'text-primary' : 'text-white/40'
-              )}>
-              <Icon />
-              {label}
-            </NavLink>
-          ))}
-        </div>
-      </nav>
+      <MobileNav pathname={loc.pathname} />
     </div>
   )
 }

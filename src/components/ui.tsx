@@ -53,12 +53,25 @@ export function Stat({ icon, value, label, color }: { icon: string; value: React
   )
 }
 
+// Body-Scroll-Lock mit Zähler: Modals können verschachtelt/parallel auf- und
+// zugehen (Sheet → Suche → Menge …) – erst wenn das letzte zu ist, wird wieder
+// freigegeben. Vorher konnte bei nicht-LIFO-Reihenfolge ein overflow:hidden am
+// Body hängenbleiben und die Seite war dauerhaft nicht mehr scrollbar.
+let bodyLocks = 0
+function lockBodyScroll() {
+  bodyLocks++
+  document.body.style.overflow = 'hidden'
+}
+function unlockBodyScroll() {
+  bodyLocks = Math.max(0, bodyLocks - 1)
+  if (bodyLocks === 0) document.body.style.overflow = ''
+}
+
 export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
   useEffect(() => {
     if (open) {
-      const prev = document.body.style.overflow
-      document.body.style.overflow = 'hidden'
-      return () => { document.body.style.overflow = prev }
+      lockBodyScroll()
+      return () => unlockBodyScroll()
     }
   }, [open])
   if (!open) return null
