@@ -136,7 +136,7 @@ export default function Stats() {
               <XAxis dataKey="week" tick={chart.tick} tickLine={false} axisLine={false} minTickGap={12} />
               <YAxis tick={chart.tick} width={40} tickLine={false} axisLine={false} tickFormatter={(v: number) => v >= 1000 ? `${Math.round(v / 1000)}k` : String(v)} />
               <Tooltip contentStyle={chart.tooltip} cursor={chart.cursor} formatter={(v: number) => `${fmtInt(v)} kg`} />
-              <Bar dataKey="Volumen" fill={C.primary} radius={[5, 5, 0, 0]} />
+              <Bar animationDuration={800} animationEasing="ease-out" dataKey="Volumen" fill={C.primary} radius={[5, 5, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </Card>
@@ -150,7 +150,7 @@ export default function Stats() {
               <XAxis dataKey="week" tick={chart.tick} tickLine={false} axisLine={false} minTickGap={12} />
               <YAxis allowDecimals={false} tick={chart.tick} width={24} tickLine={false} axisLine={false} />
               <Tooltip contentStyle={chart.tooltip} cursor={chart.cursor} />
-              <Bar dataKey="Trainings" fill={C.ink(0.45)} radius={[5, 5, 0, 0]} />
+              <Bar animationDuration={800} animationEasing="ease-out" dataKey="Trainings" fill={C.ink(0.45)} radius={[5, 5, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </Card>
@@ -169,7 +169,7 @@ export default function Stats() {
                 <XAxis dataKey="date" tick={chart.tick} tickLine={false} axisLine={false} minTickGap={24} />
                 <YAxis tick={chart.tick} width={36} tickLine={false} axisLine={false} domain={axis.domain} ticks={axis.ticks} />
                 <Tooltip contentStyle={chart.tooltip} formatter={(v: number) => `${fmtNum(v, v % 1 ? 1 : 0)} kg`} />
-                <Line type="monotone" dataKey="Top-Gewicht" stroke={C.primary} strokeWidth={2.5} dot={{ r: 3, fill: C.primary, strokeWidth: 0 }} />
+                <Line animationDuration={800} animationEasing="ease-out" type="monotone" dataKey="Top-Gewicht" stroke={C.primary} strokeWidth={2.5} dot={{ r: 3, fill: C.primary, strokeWidth: 0 }} />
               </LineChart>
             </ResponsiveContainer>
           ) : (
@@ -184,7 +184,7 @@ export default function Stats() {
             {muscle.map(m => (
               <div key={m.name} className="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-sm">
                 <span className="flex items-center gap-2 min-w-0"><span className="w-2 h-2 rounded-full shrink-0" style={{ background: m.color }} /><span className="truncate">{m.name}</span></span>
-                <span className="h-2 rounded-full bg-white/10 overflow-hidden"><span className="block h-full rounded-full" style={{ width: `${m.pct}%`, background: C.ink(0.55) }} /></span>
+                <span className="h-2 rounded-full bg-white/10 overflow-hidden"><span className="block h-full rounded-full animate-fill" style={{ width: `${m.pct}%`, background: C.ink(0.55) }} /></span>
                 <span className="text-right tabular-nums text-white/70">{m.value}</span>
               </div>
             ))}

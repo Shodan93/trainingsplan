@@ -14,6 +14,7 @@ import { Icon, machineIcon } from '../components/icons'
 import CardioForm, { CardioEntryRow } from '../components/CardioForm'
 import { fmtDate, fmtDuration, fmtInt, cls } from '../lib/utils'
 import { C, chart } from '../lib/theme'
+import { Num } from '../components/motion'
 
 // Ausdauer: Training starten/fortsetzen, Wochenbilanz, Progression pro Gerät
 // und die letzten Einheiten – Erfassung live, von Hand oder per Display-Foto.
@@ -109,7 +110,7 @@ export default function Cardio() {
                   <XAxis dataKey="label" tick={chart.tick} tickLine={false} axisLine={false} />
                   <YAxis allowDecimals={false} tick={chart.tick} width={30} tickLine={false} axisLine={false} />
                   <Tooltip contentStyle={chart.tooltip} cursor={chart.cursor} />
-                  <Bar dataKey="minutes" name="Minuten" fill={C.primary} radius={[5, 5, 0, 0]} />
+                  <Bar animationDuration={800} animationEasing="ease-out" dataKey="minutes" name="Minuten" fill={C.primary} radius={[5, 5, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -177,7 +178,7 @@ function delta(cur?: number, prev?: number): number | null {
 function WeekStat({ value, unit, delta }: { value: string; unit: string; delta: number | null }) {
   return (
     <div className="bg-white/[0.05] rounded-xl py-3 px-1">
-      <p className="num text-xl leading-none">{value}</p>
+      <p className="num text-xl leading-none"><Num>{value}</Num></p>
       <p className="text-[11px] text-white/60 mt-1">{unit}</p>
       {delta != null && (
         <p className={cls('text-[11px] font-bold mt-0.5', delta >= 0 ? 'text-success' : 'text-danger')}>
@@ -230,7 +231,7 @@ function MachineDetail({ machine, sessions, onClose, onEdit, onLive }: {
               <XAxis dataKey="date" tick={chart.tick} tickLine={false} axisLine={false} minTickGap={20} />
               <YAxis tick={chart.tick} width={40} domain={['auto', 'auto']} tickLine={false} axisLine={false} />
               <Tooltip contentStyle={chart.tooltip} />
-              <Line type="monotone" dataKey="value" stroke={C.primary} strokeWidth={2.5} dot={{ r: 3, fill: C.primary, strokeWidth: 0 }} name={metricOptions.find(o => o.key === metric)?.label} />
+              <Line animationDuration={800} animationEasing="ease-out" type="monotone" dataKey="value" stroke={C.primary} strokeWidth={2.5} dot={{ r: 3, fill: C.primary, strokeWidth: 0 }} name={metricOptions.find(o => o.key === metric)?.label} />
             </LineChart>
           </ResponsiveContainer>
         ) : (

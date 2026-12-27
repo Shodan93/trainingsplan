@@ -62,7 +62,7 @@ export default function BarcodeScanner({ onDetect, onClose }: { onDetect: (code:
   }, [onDetect])
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black flex flex-col">
+    <div className="fixed inset-0 !m-0 z-[60] bg-black flex flex-col">
       <div className="flex items-center justify-between p-4 pt-safe">
         <p className="font-semibold text-white">Barcode scannen</p>
         <button className="btn-ghost !px-3 !py-1.5" onClick={onClose}>Schließen</button>

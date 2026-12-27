@@ -21,6 +21,7 @@ import { notify, ensureNotifyPermission } from '../lib/notify'
 import { isStale, saneDuration } from '../lib/session'
 import { useOutboxCount } from '../lib/sync'
 import { C } from '../lib/theme'
+import { Num } from '../components/motion'
 
 type Row = { weight: number | null; reps: number | null; completed: boolean; failure: boolean; lastWeight: number | null; lastReps: number | null }
 type Sug = { action: string; message: string }
@@ -768,7 +769,7 @@ function SumBox({ icon, v, l }: { icon: string; v: string; l: string }) {
   return (
     <div className="rounded-2xl bg-surface2 flex flex-col items-center py-3">
       <Icon name={icon} className="text-primary" />
-      <span className="num text-xl mt-1">{v}</span>
+      <span className="num text-xl mt-1"><Num>{v}</Num></span>
       <span className="text-xs text-white/60">{l}</span>
     </div>
   )

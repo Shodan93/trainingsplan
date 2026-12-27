@@ -4,6 +4,17 @@ import { cls } from '../lib/utils'
 
 type Mode = 'login' | 'register' | 'forgot'
 
+// Den Grund nennen statt immer „Passwort prüfen" – sonst sieht ein Verbindungsproblem
+// genauso aus wie ein falsches Passwort.
+function loginError(msg: string) {
+  const m = msg.toLowerCase()
+  if (m.includes('invalid login credentials')) return 'E-Mail oder Passwort stimmt nicht.'
+  if (m.includes('email not confirmed')) return 'Die E-Mail-Adresse ist noch nicht bestätigt – bitte den Link in der Bestätigungs-Mail öffnen.'
+  if (m.includes('failed to fetch') || m.includes('network') || m.includes('load failed')) return 'Keine Verbindung zum Server. Bitte Internet prüfen und noch einmal versuchen.'
+  if (m.includes('rate limit') || m.includes('too many')) return 'Zu viele Versuche. Bitte kurz warten und noch einmal versuchen.'
+  return `Anmeldung fehlgeschlagen: ${msg}`
+}
+
 export default function Login() {
   const { signIn, signUp, resetPassword } = useAuth()
   const [mode, setMode] = useState<Mode>('login')
@@ -19,7 +30,7 @@ export default function Login() {
     setBusy(true); setErr(null); setInfo(null)
     if (mode === 'login') {
       const { error } = await signIn(email, password)
-      if (error) setErr('Login fehlgeschlagen. E-Mail oder Passwort prüfen.')
+      if (error) setErr(loginError(error))
     } else if (mode === 'register') {
       if (password.length < 8) { setErr('Passwort bitte mit mindestens 8 Zeichen.'); setBusy(false); return }
       const { error, needsConfirm } = await signUp(email, password, name)

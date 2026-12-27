@@ -211,7 +211,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         )}
         <main className={cls('px-4 md:pt-6', !showTrainingTabs && 'pt-safe')}>
           <SyncNote />
-          {children}
+          <div className="page-enter">{children}</div>
         </main>
       </div>
 

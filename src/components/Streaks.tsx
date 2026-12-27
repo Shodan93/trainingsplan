@@ -6,6 +6,7 @@ import {
   DayStreak, WeekStreak, DAY_MILESTONES, WEEK_MILESTONES, nextMilestone, isMilestone
 } from '../lib/streaks'
 import { Badge } from '../lib/types'
+import { Num } from './motion'
 
 const WD = ['S', 'M', 'D', 'M', 'D', 'F', 'S']
 const dayLetter = (iso: string) => WD[new Date(iso + 'T12:00:00').getDay()]
@@ -53,7 +54,7 @@ export function StreakCard({ weigh, weeks, onWeigh, onTrain }: {
           <div className="flex items-center gap-2.5">
             <Medal icon="flame" state={weigh.doneToday ? 'done' : weigh.alive ? 'open' : 'off'} />
             <div className="min-w-0">
-              <p className={cls('num text-3xl leading-none', !weigh.alive && 'text-white/40')} data-testid="serie-wiegen">{weigh.current}</p>
+              <p className={cls('num text-3xl leading-none', !weigh.alive && 'text-white/40')} data-testid="serie-wiegen"><Num>{weigh.current}</Num></p>
               <p className="text-[11px] text-white/60 mt-1 whitespace-nowrap">{weigh.current === 1 ? 'Tag gewogen' : 'Tage gewogen'}</p>
             </div>
           </div>
@@ -79,7 +80,7 @@ export function StreakCard({ weigh, weeks, onWeigh, onTrain }: {
           <div className="flex items-center gap-2.5">
             <Medal icon="trophy" state={w.met ? 'done' : weeks.current > 0 ? 'open' : 'off'} />
             <div className="min-w-0">
-              <p className={cls('num text-3xl leading-none', weeks.current === 0 && 'text-white/40')} data-testid="serie-wochen">{weeks.current}</p>
+              <p className={cls('num text-3xl leading-none', weeks.current === 0 && 'text-white/40')} data-testid="serie-wochen"><Num>{weeks.current}</Num></p>
               <p className="text-[11px] text-white/60 mt-1 whitespace-nowrap">{weeks.current === 1 ? 'Woche in Folge' : 'Wochen in Folge'}</p>
             </div>
           </div>
@@ -91,7 +92,7 @@ export function StreakCard({ weigh, weeks, onWeigh, onTrain }: {
                   <span className={cls('w-full h-[17px] rounded-md overflow-hidden relative',
                     wk.met ? 'bg-accent' : last ? 'bg-white/[0.09] ring-1 ring-inset ring-accent/70' : 'bg-white/[0.09]')}>
                     {!wk.met && last && wk.done > 0 && (
-                      <span className="absolute inset-y-0 left-0 bg-accent/70" style={{ width: `${Math.min(100, (wk.done / wk.target) * 100)}%` }} />
+                      <span className="absolute inset-y-0 left-0 bg-accent/70 animate-fill" style={{ width: `${Math.min(100, (wk.done / wk.target) * 100)}%` }} />
                     )}
                   </span>
                   <span className={cls('text-[9px] leading-none tabular-nums', last ? 'text-white/80 font-bold' : 'text-white/45')}>{isoWeekNo(wk.weekStart)}</span>

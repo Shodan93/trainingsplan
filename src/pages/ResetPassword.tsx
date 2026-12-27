@@ -4,8 +4,17 @@ import { useAuth } from '../lib/auth'
 
 // Ziel des Passwort-Reset-Links (…/reset). Der Link aus der E-Mail meldet den
 // Nutzer über ein Recovery-Token automatisch an, hier wird nur neu gesetzt.
+function linkReason(error: string | null) {
+  const m = (error ?? '').toLowerCase()
+  if (!m) return 'Er wurde ohne gültigen Schlüssel geöffnet.'
+  if (m.includes('expired') || m.includes('invalid')) {
+    return 'Er ist abgelaufen oder wurde schon einmal geöffnet – manche Mail-Programme rufen Links zur Prüfung vorab auf, danach sind sie verbraucht.'
+  }
+  return `Grund: ${error}.`
+}
+
 export default function ResetPassword() {
-  const { session, updatePassword, loading } = useAuth()
+  const { session, updatePassword, loading, authLink } = useAuth()
   const nav = useNavigate()
   const [pw, setPw] = useState('')
   const [pw2, setPw2] = useState('')
@@ -30,7 +39,11 @@ export default function ResetPassword() {
         <h1 className="text-2xl font-extrabold tracking-tight text-center mb-6">Neues Passwort setzen</h1>
         {loading ? null : !session ? (
           <div className="card text-sm text-white/80 space-y-3">
-            <p>Dieser Link ist abgelaufen oder ungültig.</p>
+            <p className="font-semibold">Dieser Link funktioniert nicht mehr.</p>
+            <p className="text-white/70">
+              {linkReason(authLink.error)} Fordere auf der Anmeldeseite über „Passwort vergessen?" einen neuen Link an
+              und öffne ihn direkt auf diesem Gerät.
+            </p>
             <button className="btn-primary w-full" onClick={() => nav('/login')}>Zur Anmeldung</button>
           </div>
         ) : done ? (

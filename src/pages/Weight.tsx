@@ -19,6 +19,7 @@ import { PageSkeleton, Modal, ProgressBar, TopTabs, EmptyState, AsyncButton, Ico
 import { Icon } from '../components/icons'
 import { cls, fmtDate, fmtNum, parseNum, numInput } from '../lib/utils'
 import { C, chart } from '../lib/theme'
+import { Num } from '../components/motion'
 
 const SEGMENTS = ['Übersicht', 'Verlauf', 'Statistik', 'BMI', 'Maße'] as const
 type Segment = typeof SEGMENTS[number]
@@ -125,7 +126,7 @@ function Overview({ points, settings, onGoal }:
     <div className="space-y-4">
       <div className="card">
         <p className="eyebrow">Aktuelles Gewicht</p>
-        <p className="num text-4xl mt-1">{fmtKg(current)}</p>
+        <p className="num text-4xl mt-1"><Num>{fmtKg(current)}</Num></p>
         <p className="text-sm text-white/70 mt-1">Trend {fmtKg(trend)}</p>
         <div className="flex items-center justify-between mt-4 mb-1.5">
           <button className="text-sm underline underline-offset-4 min-h-[40px]" onClick={() => setEditGoal(true)}>
@@ -157,8 +158,8 @@ function Overview({ points, settings, onGoal }:
               domain={[(min: number) => Math.floor(min - 0.5), (max: number) => Math.ceil(max + 0.5)]} />
             <Tooltip contentStyle={chart.tooltip} formatter={(v: number) => `${fmtNum(v)} kg`} />
             {goal != null && <ReferenceLine y={goal} stroke={C.success} strokeDasharray="4 4" />}
-            <Line type="monotone" dataKey="Gewicht" stroke={C.ink(0.35)} strokeWidth={1.5} dot={false} />
-            <Line type="monotone" dataKey="Trend" stroke={C.primary} strokeWidth={2.5} dot={false} />
+            <Line animationDuration={800} animationEasing="ease-out" type="monotone" dataKey="Gewicht" stroke={C.ink(0.35)} strokeWidth={1.5} dot={false} />
+            <Line animationDuration={800} animationEasing="ease-out" type="monotone" dataKey="Trend" stroke={C.primary} strokeWidth={2.5} dot={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -243,7 +244,7 @@ function Statistik({ points, settings, dir }: { points: { t: number; w: number }
 function Tile({ value, label, chip, tone }: { value: string; label: string; chip?: string; tone?: 'good' | 'bad' }) {
   return (
     <div className="card !py-3.5">
-      <p className={cls('num text-xl', tone === 'good' && 'text-success', tone === 'bad' && 'text-danger')}>{value}</p>
+      <p className={cls('num text-xl', tone === 'good' && 'text-success', tone === 'bad' && 'text-danger')}><Num>{value}</Num></p>
       <p className="text-xs text-white/60 mt-0.5">{label}</p>
       {chip && <span className="chip bg-white/10 text-white/70 mt-1.5 inline-block">{chip}</span>}
     </div>
@@ -467,6 +468,10 @@ function Measurements({ uid }: { uid: string }) {
     <div className="space-y-4">
       <div className="card space-y-3">
         <p className="font-bold text-sm">Maß eintragen</p>
+        <p className="text-sm text-white/75 flex gap-2 rounded-xl bg-accent/[0.12] border border-accent/30 p-2.5" data-testid="mass-hinweis">
+          <Icon name="info" size={18} className="text-accent shrink-0 mt-0.5" />
+          <span><b>Immer maximal angespannt messen</b> – an derselben Stelle und möglichst zur selben Tageszeit. Nur so sind die Werte vergleichbar.</span>
+        </p>
         <div className="flex flex-wrap gap-1.5">
           {METRICS.map(m => (
             <button key={m.name} onClick={() => setMetric(m.name)} aria-pressed={metric === m.name}

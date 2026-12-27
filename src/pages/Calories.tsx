@@ -22,6 +22,7 @@ import {
 import { Icon } from '../components/icons'
 import { cls, fmtDate, fmtInt, fmtNum, parseNum, numInput, todayISO, localDateISO } from '../lib/utils'
 import { C } from '../lib/theme'
+import { Num } from '../components/motion'
 
 const BarcodeScanner = lazy(() => import('../components/BarcodeScanner'))
 
@@ -178,7 +179,7 @@ export default function Calories() {
         }} />
       )}
       {scanOpen && (
-        <Suspense fallback={<div className="fixed inset-0 z-[60] bg-black grid place-items-center"><Spinner label="Scanner lädt…" /></div>}>
+        <Suspense fallback={<div className="fixed inset-0 !m-0 z-[60] bg-black grid place-items-center"><Spinner label="Scanner lädt…" /></div>}>
           <BarcodeScanner onDetect={onDetect} onClose={() => setScanOpen(false)} />
         </Suspense>
       )}
@@ -328,14 +329,14 @@ function Today({ logs, target, macros, onEdit, onAdd }: {
         {target != null ? (
           <>
             <p className={cls('num text-4xl mt-1', over && 'text-danger')}>
-              {fmtInt(Math.abs(remaining!))} <span className="text-lg font-semibold text-white/60">kcal</span>
+              <Num>{fmtInt(Math.abs(remaining!))}</Num> <span className="text-lg font-semibold text-white/60">kcal</span>
             </p>
             <ProgressBar className="mt-3" pct={(eaten / target) * 100} color={over ? C.danger : C.primary} />
             <p className="text-xs text-white/60 mt-2">{fmtInt(eaten)} kcal gegessen</p>
           </>
         ) : (
           <>
-            <p className="num text-4xl mt-1">{fmtInt(eaten)} <span className="text-lg font-semibold text-white/60">kcal</span></p>
+            <p className="num text-4xl mt-1"><Num>{fmtInt(eaten)}</Num> <span className="text-lg font-semibold text-white/60">kcal</span></p>
             <p className="text-sm text-white/70 mt-2">Für ein Tagesziel fehlen Größe, Geburtsjahr oder ein Gewichtseintrag.</p>
             <button className="text-sm text-primary underline underline-offset-4 min-h-[40px]" onClick={() => nav('/profile')}>Im Profil ergänzen</button>
           </>
@@ -432,7 +433,7 @@ function DayDetail({ day, logs, target, macros, onClose, onAdd, onEdit }: {
     <Modal open onClose={onClose} title={new Date(day + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}>
       <div className="space-y-3">
         <div className="flex items-baseline justify-between">
-          <p className="num text-2xl">{fmtInt(total)} <span className="text-sm font-semibold text-white/60">kcal{future ? ' geplant' : ''}</span></p>
+          <p className="num text-2xl"><Num>{fmtInt(total)}</Num> <span className="text-sm font-semibold text-white/60">kcal{future ? ' geplant' : ''}</span></p>
           {target != null && <p className={cls('text-sm font-semibold', total > target ? 'text-danger' : 'text-success')}>Ziel {fmtInt(target)}</p>}
         </div>
         <MacroBars logs={logs} targets={macros} />
@@ -966,7 +967,7 @@ function MealBuilder({ uid, onClose, onSaved }: { uid: string; onClose: () => vo
         <SearchModal onClose={() => setSearchOpen(false)} onPick={p => { setSearchOpen(false); setProduct(p) }} />
       )}
       {scanOpen && (
-        <Suspense fallback={<div className="fixed inset-0 z-[60] bg-black grid place-items-center"><Spinner label="Scanner lädt…" /></div>}>
+        <Suspense fallback={<div className="fixed inset-0 !m-0 z-[60] bg-black grid place-items-center"><Spinner label="Scanner lädt…" /></div>}>
           <BarcodeScanner onDetect={onDetect} onClose={() => setScanOpen(false)} />
         </Suspense>
       )}
@@ -1016,7 +1017,7 @@ function GoalSettings({ uid, settings, breakdown, currentWeight, autoWpw, load, 
       {breakdown ? (
         <div className="card">
           <p className="eyebrow">Dein Kalorienziel</p>
-          <p className="num text-4xl mt-1">{fmtInt(settings.calorie_override ?? breakdown.target)} <span className="text-base font-semibold text-white/60">kcal pro Tag</span></p>
+          <p className="num text-4xl mt-1"><Num>{fmtInt(settings.calorie_override ?? breakdown.target)}</Num> <span className="text-base font-semibold text-white/60">kcal pro Tag</span></p>
           {settings.calorie_override != null && <p className="text-xs text-accent mt-1">Von Hand festgelegt (berechnet wären {fmtInt(breakdown.target)} kcal)</p>}
           <button className="text-sm text-white/70 underline underline-offset-4 mt-2 min-h-[40px]" onClick={() => setShowWhy(s => !s)} aria-expanded={showWhy}>
             {showWhy ? 'Berechnung ausblenden' : 'So wird das Ziel berechnet'}

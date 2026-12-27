@@ -23,6 +23,7 @@ import { PageSkeleton, ProgressBar, Chip, Ring, AsyncButton, confirmDialog, toas
 import { Icon } from '../components/icons'
 import { C } from '../lib/theme'
 import { useEffect } from 'react'
+import { Num } from '../components/motion'
 
 const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa']
 const CAT_LABEL: Record<string, string> = {
@@ -207,13 +208,13 @@ export default function Today() {
           <Ring pct={target ? eaten / target : 0} size={58} stroke={7} color={remaining != null && remaining < 0 ? C.danger : C.primary} />
           <span className="min-w-0">
             <span className={cls('num text-2xl block leading-none', remaining != null && remaining < 0 && 'text-danger')}>
-              {remaining != null ? fmtInt(remaining) : fmtInt(eaten)}
+              <Num>{remaining != null ? fmtInt(remaining) : fmtInt(eaten)}</Num>
             </span>
             <span className="text-xs text-white/60">{remaining != null ? 'kcal übrig' : 'kcal gegessen'}</span>
           </span>
         </button>
         <button className="card text-left active:scale-[0.98] transition" onClick={() => weighedToday ? nav('/gewicht') : openQuick('Gewicht')}>
-          <span className="num text-2xl leading-none">{currentWeight != null ? fmtNum(currentWeight) : '–'} <span className="text-sm font-semibold text-white/60">kg</span></span>
+          <span className="num text-2xl leading-none"><Num>{currentWeight != null ? fmtNum(currentWeight) : '–'}</Num> <span className="text-sm font-semibold text-white/60">kg</span></span>
           <span className="block text-xs mt-1">
             {!weighedToday
               ? <span className="text-accent font-semibold">Heute noch nicht gewogen</span>
@@ -339,7 +340,7 @@ export default function Today() {
 function Mini({ value, label }: { value: string; label: string }) {
   return (
     <div className="bg-white/[0.05] rounded-xl py-2 px-1">
-      <p className="num text-base leading-tight">{value}</p>
+      <p className="num text-base leading-tight"><Num>{value}</Num></p>
       <p className="text-[10px] text-white/60 mt-0.5 leading-tight">{label}</p>
     </div>
   )

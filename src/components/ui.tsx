@@ -2,6 +2,7 @@ import { Component, ReactNode, useEffect, useRef, useState, useSyncExternalStore
 import { cls, isNetworkError } from '../lib/utils'
 import { C } from '../lib/theme'
 import { Icon } from './icons'
+import { Num } from './motion'
 
 export function Spinner({ label }: { label?: string }) {
   return (
@@ -40,7 +41,7 @@ export function Chip({ children, color, className }: { children: ReactNode; colo
 export function ProgressBar({ pct, color = C.primary, className }: { pct: number; color?: string; className?: string }) {
   return (
     <div className={cls('w-full h-2 rounded-full bg-white/10 overflow-hidden', className)}>
-      <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.min(100, Math.max(0, pct || 0))}%`, backgroundColor: color }} />
+      <div className="h-full rounded-full transition-all duration-500 animate-fill" style={{ width: `${Math.min(100, Math.max(0, pct || 0))}%`, backgroundColor: color }} />
     </div>
   )
 }
@@ -50,7 +51,7 @@ export function Stat({ icon, value, label }: { icon?: string; value: ReactNode; 
   return (
     <div className="card flex-1 min-w-0 flex flex-col gap-1 !py-3.5">
       {icon && <Icon name={icon} size={18} className="text-primary" />}
-      <span className="num text-xl leading-tight">{value}</span>
+      <span className="num text-xl leading-tight">{typeof value === 'string' || typeof value === 'number' ? <Num>{value}</Num> : value}</span>
       <span className="text-xs text-white/60 leading-tight">{label}</span>
     </div>
   )
@@ -69,7 +70,7 @@ export function Ring({ pct, size = 64, stroke = 7, color = C.primary, children }
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={C.ink(0.1)} strokeWidth={stroke} />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke}
           strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={circ * (1 - p)}
-          style={{ transition: 'stroke-dashoffset .5s' }} />
+          className="ring-draw" style={{ transition: 'stroke-dashoffset .5s', ['--circ' as string]: circ }} />
       </svg>
       {children && <div className="absolute inset-0 grid place-items-center">{children}</div>}
     </div>
@@ -99,7 +100,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   }, [open])
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+    <div className="fixed inset-0 !m-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
       <div
         role="dialog" aria-modal="true" aria-label={title}
         className="bg-surface w-full sm:max-w-md sm:rounded-2xl rounded-t-3xl border-t sm:border border-white/10 p-5 max-h-[90vh] overflow-y-auto animate-slideup"
@@ -250,7 +251,7 @@ export function ConfirmHost() {
   if (!st) return null
   const done = (ok: boolean) => { st.resolve(ok); confirmState = null; emitConfirm() }
   return (
-    <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => done(false)}>
+    <div className="fixed inset-0 !m-0 z-[90] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm" onClick={() => done(false)}>
       <div role="alertdialog" aria-modal="true" aria-label={st.title}
         className="bg-surface w-full sm:max-w-sm sm:rounded-2xl rounded-t-3xl border-t sm:border border-white/10 p-5 animate-slideup"
         style={{ paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom))' }}
