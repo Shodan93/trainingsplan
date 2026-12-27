@@ -142,7 +142,7 @@ function CaloriePane({ uid, logs, meals, today, loading, onDone, go }: {
 }) {
   const [kcal, setKcal] = useState('')
   const [label, setLabel] = useState('')
-  const favs = useMemo(() => favorites(logs, today, 6), [logs, today])
+  const favs = useMemo(() => favorites(logs, today, 15), [logs, today])
   const yesterday = localDateISO(new Date(Date.now() - 86400000))
   const yLogs = useMemo(() => logs.filter(l => l.day === yesterday), [logs, yesterday])
   const hasToday = logs.some(l => l.day === today)
@@ -172,6 +172,21 @@ function CaloriePane({ uid, logs, meals, today, loading, onDone, go }: {
 
   return (
     <div className="space-y-4">
+      {/* Die vier Wege stehen ganz oben – immer sichtbar, egal wie lang die Vorschläge sind */}
+      <div className="grid grid-cols-4 gap-1.5">
+        {[
+          { icon: 'scan', label: 'Scannen', to: '/kalorien?add=scan' },
+          { icon: 'search', label: 'Suchen', to: '/kalorien?add=search' },
+          { icon: 'spark', label: 'AI', to: '/kalorien?add=ai' },
+          { icon: 'food', label: 'Mahlzeit', to: '/kalorien?add=meals' }
+        ].map(a => (
+          <button key={a.label} onClick={() => go(a.to)}
+            className={cls('min-h-[56px] rounded-xl border border-white/10 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold text-white/80 active:scale-95 transition')}>
+            <Icon name={a.icon} size={20} className="text-primary" />
+            {a.label}
+          </button>
+        ))}
+      </div>
       <div className="grid grid-cols-[7.5rem_1fr] gap-2">
         <div>
           <label className="label" htmlFor="q-kcal">Kalorien</label>
@@ -190,11 +205,11 @@ function CaloriePane({ uid, logs, meals, today, loading, onDone, go }: {
       {(favs.length > 0 || loading) && (
         <div>
           <p className="eyebrow mb-2">Zuletzt und häufig · ein Tipp trägt ein</p>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 max-h-[min(14.75rem,32vh)] overflow-y-auto overscroll-contain rounded-xl pr-0.5" data-testid="vorschlaege">
             {loading && !favs.length && <div className="h-12 rounded-xl bg-white/5 animate-pulse" />}
             {favs.map(f => (
               <AsyncButton key={f.key} onClick={() => logFav(f)}
-                className="w-full min-h-[48px] flex items-center justify-between gap-3 rounded-xl bg-surface2 border border-white/[0.07] px-3.5 text-left active:scale-[0.99] transition disabled:opacity-50">
+                className="w-full min-h-[48px] shrink-0 flex items-center justify-between gap-3 rounded-xl bg-surface2 border border-white/[0.07] px-3.5 text-left active:scale-[0.99] transition disabled:opacity-50">
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold truncate">{f.name}</span>
                   {f.sample.amount_g ? <span className="block text-[11px] text-white/60">{f.sample.amount_g} g</span> : null}
@@ -228,20 +243,6 @@ function CaloriePane({ uid, logs, meals, today, loading, onDone, go }: {
         </div>
       )}
 
-      <div className="grid grid-cols-4 gap-1.5">
-        {[
-          { icon: 'scan', label: 'Scannen', to: '/kalorien?add=scan' },
-          { icon: 'search', label: 'Suchen', to: '/kalorien?add=search' },
-          { icon: 'spark', label: 'AI', to: '/kalorien?add=ai' },
-          { icon: 'food', label: 'Mahlzeit', to: '/kalorien?add=meals' }
-        ].map(a => (
-          <button key={a.label} onClick={() => go(a.to)}
-            className={cls('min-h-[56px] rounded-xl border border-white/10 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold text-white/80 active:scale-95 transition')}>
-            <Icon name={a.icon} size={20} className="text-primary" />
-            {a.label}
-          </button>
-        ))}
-      </div>
     </div>
   )
 }

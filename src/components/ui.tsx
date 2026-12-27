@@ -70,7 +70,7 @@ export function Ring({ pct, size = 64, stroke = 7, color = C.primary, children }
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={C.ink(0.1)} strokeWidth={stroke} />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke}
           strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={circ * (1 - p)}
-          className="ring-draw" style={{ transition: 'stroke-dashoffset .5s', ['--circ' as string]: circ }} />
+          className="ring-draw" style={{ transition: 'stroke-dashoffset .5s', ['--circ' as string]: `${circ}px` }} />
       </svg>
       {children && <div className="absolute inset-0 grid place-items-center">{children}</div>}
     </div>

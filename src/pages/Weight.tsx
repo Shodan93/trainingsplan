@@ -158,8 +158,8 @@ function Overview({ points, settings, onGoal }:
               domain={[(min: number) => Math.floor(min - 0.5), (max: number) => Math.ceil(max + 0.5)]} />
             <Tooltip contentStyle={chart.tooltip} formatter={(v: number) => `${fmtNum(v)} kg`} />
             {goal != null && <ReferenceLine y={goal} stroke={C.success} strokeDasharray="4 4" />}
-            <Line animationDuration={800} animationEasing="ease-out" type="monotone" dataKey="Gewicht" stroke={C.ink(0.35)} strokeWidth={1.5} dot={false} />
-            <Line animationDuration={800} animationEasing="ease-out" type="monotone" dataKey="Trend" stroke={C.primary} strokeWidth={2.5} dot={false} />
+            <Line animationDuration={950} animationEasing="ease-out" type="monotone" dataKey="Gewicht" stroke={C.ink(0.35)} strokeWidth={1.5} dot={false} />
+            <Line animationDuration={950} animationEasing="ease-out" type="monotone" dataKey="Trend" stroke={C.primary} strokeWidth={2.5} dot={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>

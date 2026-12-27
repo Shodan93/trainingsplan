@@ -136,7 +136,7 @@ export default function Stats() {
               <XAxis dataKey="week" tick={chart.tick} tickLine={false} axisLine={false} minTickGap={12} />
               <YAxis tick={chart.tick} width={40} tickLine={false} axisLine={false} tickFormatter={(v: number) => v >= 1000 ? `${Math.round(v / 1000)}k` : String(v)} />
               <Tooltip contentStyle={chart.tooltip} cursor={chart.cursor} formatter={(v: number) => `${fmtInt(v)} kg`} />
-              <Bar animationDuration={800} animationEasing="ease-out" dataKey="Volumen" fill={C.primary} radius={[5, 5, 0, 0]} />
+              <Bar animationDuration={950} animationEasing="ease-out" dataKey="Volumen" fill={C.primary} radius={[5, 5, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </Card>
@@ -150,7 +150,7 @@ export default function Stats() {
               <XAxis dataKey="week" tick={chart.tick} tickLine={false} axisLine={false} minTickGap={12} />
               <YAxis allowDecimals={false} tick={chart.tick} width={24} tickLine={false} axisLine={false} />
               <Tooltip contentStyle={chart.tooltip} cursor={chart.cursor} />
-              <Bar animationDuration={800} animationEasing="ease-out" dataKey="Trainings" fill={C.ink(0.45)} radius={[5, 5, 0, 0]} />
+              <Bar animationDuration={950} animationEasing="ease-out" dataKey="Trainings" fill={C.ink(0.45)} radius={[5, 5, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </Card>
@@ -169,7 +169,7 @@ export default function Stats() {
                 <XAxis dataKey="date" tick={chart.tick} tickLine={false} axisLine={false} minTickGap={24} />
                 <YAxis tick={chart.tick} width={36} tickLine={false} axisLine={false} domain={axis.domain} ticks={axis.ticks} />
                 <Tooltip contentStyle={chart.tooltip} formatter={(v: number) => `${fmtNum(v, v % 1 ? 1 : 0)} kg`} />
-                <Line animationDuration={800} animationEasing="ease-out" type="monotone" dataKey="Top-Gewicht" stroke={C.primary} strokeWidth={2.5} dot={{ r: 3, fill: C.primary, strokeWidth: 0 }} />
+                <Line animationDuration={950} animationEasing="ease-out" type="monotone" dataKey="Top-Gewicht" stroke={C.primary} strokeWidth={2.5} dot={{ r: 3, fill: C.primary, strokeWidth: 0 }} />
               </LineChart>
             </ResponsiveContainer>
           ) : (
