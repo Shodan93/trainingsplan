@@ -1,10 +1,40 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
+/* ---------- Farbwelten ----------
+   Jede Farbwelt definiert dieselben Bausteine als RGB-Tripel. Komponenten
+   nutzen nur diese Bausteine (über Tailwind-Klassen), nie feste Farbwerte. */
+:root, :root[data-look='koralle'] {
+  --c-bg: 20 17 16; --c-surface: 30 26 24; --c-surface2: 43 38 35;
+  --c-ink: 245 239 233;
+  --c-primary: 255 106 69; --c-on-primary: 28 13 7;
+  --c-accent: 255 193 77; --c-on-accent: 33 22 0;
+  --c-success: 111 211 154; --c-danger: 255 112 112; --c-on-danger: 40 8 8;
+  color-scheme: dark;
+}
+:root[data-look='fichte'] {
+  --c-bg: 13 22 20; --c-surface: 20 33 30; --c-surface2: 29 47 43;
+  --c-ink: 234 242 238;
+  --c-primary: 242 180 65; --c-on-primary: 31 22 2;
+  --c-accent: 255 150 112; --c-on-accent: 40 14 6;
+  --c-success: 99 211 163; --c-danger: 255 120 110; --c-on-danger: 40 8 8;
+  color-scheme: dark;
+}
+:root[data-look='papier'] {
+  --c-bg: 241 243 242; --c-surface: 255 255 255; --c-surface2: 232 236 234;
+  --c-ink: 18 24 22;
+  --c-primary: 11 143 122; --c-on-primary: 255 255 255;
+  --c-accent: 178 100 0; --c-on-accent: 255 255 255;
+  --c-success: 23 135 84; --c-danger: 200 55 43; --c-on-danger: 255 255 255;
+  color-scheme: light;
+}
+:root[data-look='nacht'] {
+  --c-bg: 11 16 32; --c-surface: 20 26 46; --c-surface2: 28 36 64;
+  --c-ink: 231 236 245;
+  --c-primary: 14 165 233; --c-on-primary: 255 255 255;
+  --c-accent: 245 158 11; --c-on-accent: 20 12 0;
+  --c-success: 34 197 94; --c-danger: 239 68 68; --c-on-danger: 255 255 255;
   color-scheme: dark;
 }
 
@@ -14,9 +44,9 @@ html, body, #root {
 
 body {
   margin: 0;
-  background: #0b1020;
-  color: #e7ecf5;
-  font-family: 'Inter', system-ui, sans-serif;
+  background: rgb(var(--c-bg));
+  color: rgb(var(--c-ink));
+  font-family: 'Inter Variable', Inter, system-ui, sans-serif;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
@@ -24,29 +54,38 @@ body {
 /* Safe-area helpers for mobile (notch / home indicator) */
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .pb-safe { padding-bottom: calc(env(safe-area-inset-bottom) + 0px); }
-/* Safe-area-Padding nur ab md (Desktop/Tablet): für Leisten, die auf Mobil
-   über der Bottom-Nav sitzen (dort zahlt die Nav das Safe-Area-Padding). */
+/* Höhe der mobilen Navigation – fixierte Leisten setzen exakt darauf auf */
+:root { --nav-h: 4rem; }
+/* Fixierte Leisten direkt über der mobilen Navigation (ab md am unteren Rand) */
+.above-nav { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); }
+/* Platz am Seitenende für Navigation + „Training läuft"-Leiste */
+.page-pad { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 5rem); }
 @media (min-width: 768px) {
-  .md-pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+  .above-nav { bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
+  .page-pad { padding-bottom: 2rem; }
 }
 
 @layer components {
   .card {
-    @apply bg-surface rounded-2xl p-4 shadow-lg shadow-black/20 border border-white/5;
+    @apply bg-surface rounded-2xl p-4 border border-white/[0.07];
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-semibold transition active:scale-95 disabled:opacity-50 disabled:active:scale-100 select-none;
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 min-h-[44px] font-semibold transition active:scale-95 disabled:opacity-50 disabled:active:scale-100 select-none;
   }
-  .btn-primary { @apply btn bg-primary text-white hover:bg-sky-400; }
-  .btn-accent  { @apply btn bg-accent text-black hover:bg-amber-400; }
-  .btn-ghost   { @apply btn bg-white/5 text-white hover:bg-white/10; }
-  .btn-danger  { @apply btn bg-danger/90 text-white hover:bg-danger; }
+  .btn-primary { @apply btn bg-primary text-on-primary hover:brightness-110; }
+  .btn-accent  { @apply btn bg-accent text-on-accent hover:brightness-110; }
+  .btn-ghost   { @apply btn bg-white/[0.07] text-white hover:bg-white/10; }
+  .btn-danger  { @apply btn bg-danger text-on-danger hover:brightness-110; }
+  .btn-sm { @apply min-h-[40px] px-3 py-1.5 text-sm rounded-lg; }
   .input {
-    @apply w-full bg-surface2 border border-white/10 rounded-xl px-3 py-2.5 text-white
-           placeholder-white/30 outline-none focus:border-primary focus:ring-2 focus:ring-primary/30;
+    @apply w-full bg-surface2 border border-white/10 rounded-xl px-3 py-2.5 min-h-[44px] text-white text-base
+           placeholder-white/40 outline-none focus:border-primary focus:ring-2 focus:ring-primary/30;
   }
-  .label { @apply text-xs font-medium text-white/50 mb-1 block; }
+  .label { @apply text-xs font-medium text-white/60 mb-1 block; }
   .chip { @apply text-xs px-2 py-0.5 rounded-full font-medium; }
+  /* Kennzahlen: eigene Schrift, gleich breite Ziffern */
+  .num { @apply font-display font-bold tabular-nums; }
+  .eyebrow { @apply text-[11px] font-semibold uppercase tracking-[0.08em] text-white/60; }
 }
 
 /* number inputs without spinners */
@@ -55,4 +94,8 @@ input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin
 input[type=number] { -moz-appearance: textfield; }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: #2a3454; border-radius: 8px; }
+::-webkit-scrollbar-thumb { background: rgb(var(--c-ink) / 0.15); border-radius: 8px; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

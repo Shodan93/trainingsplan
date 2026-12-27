@@ -1,19 +1,32 @@
 /** @type {import('tailwindcss').Config} */
+// Alle Farben kommen aus CSS-Variablen (src/index.css) – so lassen sich die
+// Farbwelten zur Laufzeit umschalten. „white" ist bewusst auf die Textfarbe
+// („ink") gelegt: text-white/60, bg-white/5 usw. funktionieren damit in
+// dunklen UND hellen Designs.
+const v = (n) => `rgb(var(--c-${n}) / <alpha-value>)`
+
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
+  future: { hoverOnlyWhenSupported: true },
   theme: {
     extend: {
       colors: {
-        bg: '#0b1020',
-        surface: '#141a2e',
-        surface2: '#1c2440',
-        primary: '#0ea5e9',
-        accent: '#f59e0b',
-        success: '#22c55e',
-        danger: '#ef4444'
+        bg: v('bg'),
+        surface: v('surface'),
+        surface2: v('surface2'),
+        white: v('ink'),
+        ink: v('ink'),
+        primary: v('primary'),
+        'on-primary': v('on-primary'),
+        accent: v('accent'),
+        'on-accent': v('on-accent'),
+        success: v('success'),
+        danger: v('danger'),
+        'on-danger': v('on-danger')
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'Avenir', 'Helvetica', 'Arial', 'sans-serif']
+        sans: ['"Inter Variable"', 'Inter', 'system-ui', 'Helvetica', 'Arial', 'sans-serif'],
+        display: ['Sora', '"Inter Variable"', 'system-ui', 'sans-serif']
       },
       keyframes: {
         pop: { '0%': { transform: 'scale(0.8)', opacity: '0' }, '100%': { transform: 'scale(1)', opacity: '1' } },

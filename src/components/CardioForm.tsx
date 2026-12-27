@@ -1,31 +1,12 @@
 import { useRef, useState } from 'react'
-import { Modal } from './ui'
+import { Modal, confirmDialog, toast } from './ui'
+import { Icon, machineIcon } from './icons'
+import { fileToBase64Jpeg } from '../lib/image'
 import { cls, parseNum, fmtDate, fmtDuration } from '../lib/utils'
 import {
   CardioSession, CardioMetricKey, CARDIO_METRICS, CARDIO_MACHINES, cardioMachineInfo
 } from '../lib/types'
 import { addCardioSession, updateCardioSession, deleteCardioSession, cardioOcr, CardioOcrResult } from '../lib/db'
-
-// Foto fürs OCR verkleinern (Kosten/Upload) und als base64 ohne Prefix liefern
-async function fileToBase64Jpeg(file: File, maxDim = 1568): Promise<string> {
-  const url = URL.createObjectURL(file)
-  try {
-    const img = await new Promise<HTMLImageElement>((res, rej) => {
-      const i = new Image()
-      i.onload = () => res(i)
-      i.onerror = () => rej(new Error('Bild konnte nicht gelesen werden.'))
-      i.src = url
-    })
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.round(img.width * scale)
-    canvas.height = Math.round(img.height * scale)
-    canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
-    return canvas.toDataURL('image/jpeg', 0.85).split(',')[1]
-  } finally {
-    URL.revokeObjectURL(url)
-  }
-}
 
 // datetime-local braucht lokale Zeit ohne Zeitzone (toISOString wäre UTC)
 function toLocalInput(d: Date) {
@@ -35,24 +16,23 @@ function toLocalInput(d: Date) {
 
 // Kompakte Zeile für einen Ausdauer-Eintrag (Ausdauer-Seite & Verlauf)
 export function CardioEntryRow({ s, onClick }: { s: CardioSession; onClick: () => void }) {
-  const preset = cardioMachineInfo(s.machine)
   const parts = (Object.keys(CARDIO_METRICS) as CardioMetricKey[])
     .filter(k => s[k] != null)
     .slice(0, 3)
     .map(k => `${Number(s[k]).toLocaleString('de-DE')} ${CARDIO_METRICS[k].unit || CARDIO_METRICS[k].label}`)
   return (
-    <button onClick={onClick} className="card w-full text-left flex items-center gap-3 active:scale-[0.99]">
-      <span className="text-2xl">{preset?.icon ?? '🏷️'}</span>
+    <button onClick={onClick} className="card w-full text-left flex items-center gap-3 active:scale-[0.99] transition">
+      <span className="w-10 h-10 rounded-xl bg-white/[0.06] grid place-items-center text-primary shrink-0"><Icon name={machineIcon(s.machine)} /></span>
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-2">
-          <p className="font-semibold truncate">{s.machine} {s.source === 'ocr' && <span title="per Foto erfasst">📷</span>}</p>
-          <span className="text-xs text-white/40 shrink-0">{fmtDate(s.performed_at)}</span>
+          <p className="font-semibold truncate flex items-center gap-1.5">{s.machine} {s.source === 'ocr' && <span title="per Foto erfasst" className="text-white/60"><Icon name="camera" size={14} /></span>}</p>
+          <span className="text-xs text-white/55 shrink-0">{fmtDate(s.performed_at)}</span>
         </div>
-        <p className="text-xs text-white/45 mt-0.5">
+        <p className="text-xs text-white/60 mt-0.5">
           {fmtDuration(s.duration_seconds)}{parts.length > 0 && <> · {parts.join(' · ')}</>}
           {s.rpe != null && <> · RPE {s.rpe}</>}
         </p>
-        {s.notes && <p className="text-xs text-white/55 mt-0.5 line-clamp-1">📔 {s.notes}</p>}
+        {s.notes && <p className="text-xs text-white/70 mt-0.5 line-clamp-1">{s.notes}</p>}
       </div>
     </button>
   )
@@ -205,26 +185,25 @@ export default function CardioForm({ uid, existing, initial, knownMachines, onCl
           onChange={e => { const f = e.target.files?.[0]; if (f) scan(f) }} />
         <button className="btn w-full bg-accent/15 text-accent border border-accent/30" disabled={scanning}
           onClick={() => fileRef.current?.click()}>
-          {scanning ? 'Lese Display…' : '📷 Display fotografieren & Werte übernehmen'}
+          {scanning ? 'Lese Display…' : <><Icon name="camera" size={18} /> Display fotografieren und Werte übernehmen</>}
         </button>
-        {ocrNote && <p className="text-xs text-amber-300/80">💡 {ocrNote} – bitte Werte prüfen.</p>}
+        {ocrNote && <p className="text-xs text-accent">{ocrNote} – bitte Werte prüfen.</p>}
         {draft.source === 'ocr' && !ocrNote && !scanning && (
-          <p className="text-xs text-white/45">Werte vom Display übernommen – bitte kurz prüfen.</p>
+          <p className="text-xs text-white/60">Werte vom Display übernommen – bitte kurz prüfen.</p>
         )}
 
         <div>
           <label className="label">Gerät *</label>
           <div className="flex flex-wrap gap-1.5 mb-2">
             {machineChips.map(name => {
-              const p = cardioMachineInfo(name)
               return (
                 <button key={name} type="button"
                   onClick={() => setDraft(d => ({ ...d, machine: name }))}
-                  className={cls('chip transition',
+                  className={cls('inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full text-sm font-medium transition',
                     draft.machine.trim().toLowerCase() === name.toLowerCase()
-                      ? 'bg-primary/25 text-primary ring-1 ring-primary'
-                      : 'bg-white/10 text-white/60')}>
-                  {p?.icon ?? '🏷️'} {name}
+                      ? 'bg-primary/20 text-primary ring-1 ring-primary'
+                      : 'bg-white/10 text-white/80')}>
+                  <Icon name={machineIcon(name)} size={16} /> {name}
                 </button>
               )
             })}
@@ -244,7 +223,7 @@ export default function CardioForm({ uid, existing, initial, knownMachines, onCl
             <div className="flex items-center gap-1.5">
               <input className="input text-center" type="text" inputMode="numeric" placeholder="min"
                 value={draft.minutes} onChange={e => setDraft(d => ({ ...d, minutes: e.target.value }))} />
-              <span className="text-white/40">:</span>
+              <span className="text-white/55">:</span>
               <input className="input text-center" type="text" inputMode="numeric" placeholder="sec"
                 value={draft.seconds} onChange={e => setDraft(d => ({ ...d, seconds: e.target.value }))} />
             </div>
@@ -263,8 +242,8 @@ export default function CardioForm({ uid, existing, initial, knownMachines, onCl
           <div className="grid grid-cols-2 gap-2">
             {visibleFields.map(k => (
               <div key={k}>
-                <label className="text-[11px] text-white/45">{CARDIO_METRICS[k].label}{CARDIO_METRICS[k].unit ? ` (${CARDIO_METRICS[k].unit})` : ''}</label>
-                <input className="input !py-2" type="text" inputMode="decimal"
+                <label className="text-[11px] text-white/60">{CARDIO_METRICS[k].label}{CARDIO_METRICS[k].unit ? ` (${CARDIO_METRICS[k].unit})` : ''}</label>
+                <input className="input" type="text" inputMode="decimal" aria-label={CARDIO_METRICS[k].label}
                   value={draft.metrics[k] ?? ''}
                   onChange={e => setDraft(d => ({ ...d, metrics: { ...d.metrics, [k]: e.target.value } }))} />
               </div>
@@ -278,8 +257,9 @@ export default function CardioForm({ uid, existing, initial, knownMachines, onCl
             {Array.from({ length: 10 }, (_, i) => i + 1).map(v => (
               <button key={v} type="button"
                 onClick={() => setDraft(d => ({ ...d, rpe: d.rpe === v ? null : v }))}
-                className={cls('flex-1 py-1.5 rounded-lg text-xs font-semibold transition',
-                  draft.rpe === v ? 'bg-primary text-white' : 'bg-white/5 text-white/50')}>
+                aria-pressed={draft.rpe === v} aria-label={`Anstrengung ${v}`}
+                className={cls('flex-1 min-h-[40px] rounded-lg text-xs font-semibold transition',
+                  draft.rpe === v ? 'bg-primary text-on-primary' : 'bg-white/[0.07] text-white/70')}>
                 {v}
               </button>
             ))}
@@ -292,19 +272,21 @@ export default function CardioForm({ uid, existing, initial, knownMachines, onCl
             value={draft.notes} onChange={e => setDraft(d => ({ ...d, notes: e.target.value }))} />
         </div>
 
-        {error && <p className="text-sm text-red-400">{error}</p>}
+        {error && <p className="text-sm text-danger" role="alert">{error}</p>}
 
         <div className="flex gap-2">
           {existing && (
-            <button className="btn-danger" disabled={busy} onClick={async () => {
-              if (confirm('Eintrag löschen?')) { await deleteCardioSession(existing.id); onSaved() }
-            }}>Löschen</button>
+            <button className="btn-ghost !text-danger" aria-label="Einheit löschen" disabled={busy} onClick={async () => {
+              if (!await confirmDialog({ title: 'Ausdauer-Einheit löschen?', confirm: 'Löschen', danger: true })) return
+              try { await deleteCardioSession(existing.id); toast('Einheit gelöscht'); onSaved() }
+              catch { setError('Löschen fehlgeschlagen – bitte erneut versuchen.') }
+            }}><Icon name="trash" size={18} /></button>
           )}
           <button className="btn-primary flex-1" disabled={busy || !valid} onClick={save}>
             {busy ? 'Speichern…' : existing ? 'Speichern' : 'Eintragen'}
           </button>
         </div>
-        {!valid && <p className="text-[11px] text-white/35 text-center">Pflicht: Gerät und Dauer – der Rest verbessert deine Progressions-Auswertung.</p>}
+        {!valid && <p className="text-[11px] text-white/55 text-center">Pflicht: Gerät und Dauer – der Rest verbessert deine Progressions-Auswertung.</p>}
       </div>
     </Modal>
   )

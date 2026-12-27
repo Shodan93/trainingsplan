@@ -6,7 +6,8 @@ kein Client-Zugriff). **Keine Keys in diesem Repo.**
 
 | Function | Auth | Zweck |
 |---|---|---|
-| `ai-calories` | Supabase-JWT | Claude schätzt Kalorien aus Freitext, stellt bei unklaren Mengen bis zu 2 Rückfragen |
+| `ai-calories` | Supabase-JWT | Claude schätzt Kalorien aus Freitext oder einem Foto der Mahlzeit, stellt bei unklaren Mengen bis zu 2 Rückfragen. `{ping:true}` meldet, ob die deployte Version Fotos kann – die App zeigt die Foto-Option nur dann. |
+| `cardio-ocr` | Supabase-JWT | Liest Werte vom Display eines Cardio-Geräts (Foto → strukturierte Werte) |
 | `food-search` | Supabase-JWT | Lebensmittel-Textsuche (Open Food Facts, serverseitig wegen CORS/Rate-Limits) |
 | `mcp` | `?key=<mcp_key>` | MCP-Server: App-Steuerung aus dem Claude-Chat (Plan, Kalorien, Mahlzeiten, Gewicht) |
 
@@ -33,8 +34,14 @@ Tools (v2 – Vollzugriff), jedes nimmt `user: "david" | "svenja"`:
   `portion`), update_meal, delete_meal
 - **Gewicht/Maße:** log_weight, get_weight, update_weight, delete_weight,
   log_measurement, list_measurements, delete_measurement
-- **Sonstiges:** list_diary, write_diary, delete_diary, list_goals, set_goal,
-  delete_goal, get_settings, update_settings
+- **Sonstiges:** list_diary (Bewertung/Notiz der Trainings), list_goals,
+  set_goal, delete_goal, get_settings, update_settings
 
 Key rotieren: neuen Wert in `app_secrets.name='mcp_key'` schreiben und die
 Connector-URL bei beiden Nutzern aktualisieren.
+
+## Deploy
+
+Nach Änderungen an `ai-calories` oder `mcp` müssen die Functions neu deployt
+werden (`mcp` mit `verify_jwt=false`). Der App-Code ist abwärtskompatibel:
+ohne neues `ai-calories` bleibt die Foto-Option einfach ausgeblendet.

@@ -37,11 +37,11 @@ export default function Login() {
   const switchTo = (m: Mode) => { setMode(m); setErr(null); setInfo(null) }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-gradient-to-b from-bg to-[#0e1530]">
+    <div className="min-h-screen flex flex-col items-center justify-center px-6">
       <div className="w-full max-w-sm animate-slideup">
         <div className="text-center mb-8">
           <h1 className="text-3xl font-extrabold tracking-tight">Fitness</h1>
-          <p className="text-white/50 mt-1">Training · Gewicht · Kalorien</p>
+          <p className="text-white/60 mt-1">Training · Gewicht · Kalorien</p>
         </div>
 
         <div className="flex gap-1 mb-3">
@@ -71,21 +71,21 @@ export default function Login() {
             </div>
           )}
           {err && <p className="text-danger text-sm">{err}</p>}
-          {info && <p className="text-sm text-green-300 bg-success/10 rounded-xl p-3">{info}</p>}
+          {info && <p className="text-sm text-success bg-success/10 rounded-xl p-3">{info}</p>}
           <button className="btn-primary w-full" disabled={busy}>
             {busy ? 'Moment…' : mode === 'login' ? 'Anmelden' : mode === 'register' ? 'Konto erstellen' : 'Reset-Link senden'}
           </button>
           {mode === 'login' && (
-            <button type="button" className="w-full text-xs text-white/45 underline underline-offset-2"
+            <button type="button" className="w-full text-xs text-white/60 underline underline-offset-2"
               onClick={() => switchTo('forgot')}>Passwort vergessen?</button>
           )}
           {mode === 'forgot' && (
-            <button type="button" className="w-full text-xs text-white/45 underline underline-offset-2"
+            <button type="button" className="w-full text-xs text-white/60 underline underline-offset-2"
               onClick={() => switchTo('login')}>Zurück zur Anmeldung</button>
           )}
         </form>
 
-        <p className="text-center text-xs text-white/30 mt-6">
+        <p className="text-center text-xs text-white/55 mt-6">
           PWA – über „Zum Startbildschirm hinzufügen" installieren
         </p>
       </div>

@@ -1,5 +1,7 @@
-// KI-Kalorienschätzung mit Rückfragen: Freitext → bei unklaren Mengen GENAU EINE
-// kurze Rückfrage (max. 2 Runden), dann strukturierte Items mit kcal & Makros.
+// KI-Kalorienschätzung mit Rückfragen: Freitext und/oder Foto vom Essen → bei
+// unklaren Mengen GENAU EINE kurze Rückfrage (max. 2 Runden), dann strukturierte
+// Items mit kcal & Makros. `{ ping: true }` meldet die Fähigkeiten dieser Version
+// (die App zeigt die Foto-Option nur, wenn der Server sie unterstützt).
 // API-Key liegt serverseitig in app_secrets (kein Client-Zugriff).
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
@@ -12,7 +14,9 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } })
 
 const SYSTEM = `Du bist ein Ernährungs-Assistent einer deutschen Fitness-App.
-Der Nutzer beschreibt frei, was er gegessen hat (oft Restaurant-Gerichte ohne genaue Mengen).
+Der Nutzer beschreibt frei, was er gegessen hat (oft Restaurant-Gerichte ohne genaue Mengen),
+oder schickt ein Foto der Mahlzeit – dann erkenne die Bestandteile und schätze die Portionsgrößen
+anhand von Teller, Besteck und üblichen Mengen. Was auf dem Foto nicht erkennbar ist, nicht erfinden.
 Deine Aufgabe: realistische Kalorien und Makros schätzen (Portionsgrößen Deutschland/Österreich,
 Restaurantessen eher großzügig mit Fett kalkulieren).
 
@@ -29,9 +33,15 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Nur POST' }, 405)
   try {
     const body = await req.json()
+    if (body.ping === true) return json({ type: 'pong', photo: true })
+    // Optionales Foto (base64, ohne data:-Prefix) – hängt an der ersten Nutzernachricht
+    const image = typeof body.image === 'string' && body.image.length > 100 ? body.image : null
+    if (image && image.length > 7_000_000) return json({ error: 'Bild zu groß – bitte erneut versuchen.' }, 413)
+    const mediaType = ['image/jpeg', 'image/png', 'image/webp'].includes(body.media_type) ? body.media_type : 'image/jpeg'
     // Konversation: [{role:'user'|'assistant', content:string}, ...] – Rückfragen-Runden
     const raw = Array.isArray(body.messages) ? body.messages
-      : typeof body.question === 'string' ? [{ role: 'user', content: body.question }] : null
+      : typeof body.question === 'string' ? [{ role: 'user', content: body.question }]
+      : image ? [{ role: 'user', content: 'Schätze die Kalorien dieser Mahlzeit.' }] : null
     if (!raw || raw.length === 0 || raw.length > 12) return json({ error: 'Ungültige Anfrage.' }, 400)
     const messages = raw.map((m: { role: string; content: string }) => ({
       role: m.role === 'assistant' ? 'assistant' : 'user',
@@ -96,7 +106,11 @@ Deno.serve(async (req) => {
           }
         ],
         tool_choice: askedTwice ? { type: 'tool', name: 'kalorien_schaetzung' } : { type: 'any' },
-        messages
+        messages: image
+          ? messages.map((m: { role: string; content: string }, i: number) => i === 0
+            ? { role: m.role, content: [{ type: 'image', source: { type: 'base64', media_type: mediaType, data: image } }, { type: 'text', text: m.content }] }
+            : m)
+          : messages
       })
     })
     if (!res.ok) {

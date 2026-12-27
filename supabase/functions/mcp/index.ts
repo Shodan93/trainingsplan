@@ -702,7 +702,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         user: USER,
-        metric: { type: 'string', description: 'z. B. "Taille", "Brust", "Oberarm", "Körperfett"' },
+        metric: { type: 'string', description: 'Wie in der App: "Taille", "Brust", "Hüfte", "Oberarm", "Oberschenkel" oder "Körperfett"' },
         value: { type: 'number' },
         unit: { type: 'string', description: 'Standard "cm" (bei Körperfett "%" angeben)' },
         day: DAY,
@@ -733,32 +733,11 @@ const TOOLS = [
   // ---- Tagebuch, Ziele, Einstellungen ----
   {
     name: 'list_diary',
-    description: 'Tagebuch-Einträge anzeigen (neueste zuerst), inkl. Trainings-Notizen.',
+    description: 'Trainings-Tagebuch anzeigen: Bewertung (1–5) und Notiz der Trainings, neueste zuerst – so wie im Profil unter „Tagebuch". Notiz/Bewertung ändern per update_workout.',
     inputSchema: {
       type: 'object',
       properties: { user: USER, limit: { type: 'integer', description: 'Standard 10' } },
       required: ['user']
-    }
-  },
-  {
-    name: 'write_diary',
-    description: 'Tagebuch-Eintrag für einen Tag schreiben oder überschreiben (ein Eintrag pro Tag).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        user: USER, text: { type: 'string' }, day: DAY,
-        mood: { type: ['integer', 'null'], description: 'Stimmung 1–5' }
-      },
-      required: ['user', 'text']
-    }
-  },
-  {
-    name: 'delete_diary',
-    description: 'Tagebuch-Eintrag eines Tages löschen.',
-    inputSchema: {
-      type: 'object',
-      properties: { user: USER, day: DAY },
-      required: ['user', 'day']
     }
   },
   {
@@ -1477,37 +1456,11 @@ async function callTool(name: string, args: Json): Promise<string> {
     // ---- Tagebuch, Ziele, Einstellungen ----
     case 'list_diary': {
       const limit = Math.min(Math.max(Math.round(Number(args.limit ?? 10)), 1), 50)
-      const { data } = await admin.from('diary_entries').select('*').eq('user_id', u.id).order('entry_date', { ascending: false }).limit(limit)
-      if (!data?.length) return `${u.display_name} hat noch keine Tagebuch-Einträge.`
-      return `Tagebuch ${u.display_name}:\n` + data.map(d =>
-        `  – ${d.entry_date}${d.mood ? ` (Stimmung ${d.mood}/5)` : ''}: ${d.content}`
+      const sessions = (await userSessions(u.id, 200)).filter(x => x.completed_at && ((x.notes && x.notes.trim()) || x.mood))
+      if (!sessions.length) return `${u.display_name} hat noch keine Tagebuch-Einträge (Bewertung/Notiz zu einem Training).`
+      return `Trainings-Tagebuch ${u.display_name}:\n` + sessions.slice(0, limit).map(x =>
+        `  – ${sid(x.id)} ${deDate(x.started_at)} · ${x.day_title ?? 'Training'}${x.mood ? ` · Stimmung ${x.mood}/5` : ''}${x.notes ? `: ${x.notes}` : ''}`
       ).join('\n')
-    }
-
-    case 'write_diary': {
-      const day = resolveDay(args.day as string | undefined)
-      const text = String(args.text ?? '').trim()
-      if (!text) throw new Error('text fehlt.')
-      const mood = args.mood == null ? null : Math.round(Number(args.mood))
-      if (mood != null && (mood < 1 || mood > 5)) throw new Error('mood muss 1–5 sein.')
-      const { data: ex } = await admin.from('diary_entries').select('id').eq('user_id', u.id).eq('entry_date', day).limit(1)
-      if (ex?.length) {
-        const { error } = await admin.from('diary_entries').update({ content: text, mood }).eq('id', ex[0].id)
-        if (error) throw new Error(error.message)
-        return `✓ Tagebuch-Eintrag für ${day} überschrieben.`
-      }
-      const { error } = await admin.from('diary_entries').insert({ user_id: u.id, entry_date: day, content: text, mood })
-      if (error) throw new Error(error.message)
-      return `✓ Tagebuch-Eintrag für ${day} angelegt.`
-    }
-
-    case 'delete_diary': {
-      const day = resolveDay(String(args.day))
-      const { data: ex } = await admin.from('diary_entries').select('id').eq('user_id', u.id).eq('entry_date', day).limit(1)
-      if (!ex?.length) throw new Error(`Kein Tagebuch-Eintrag am ${day}.`)
-      const { error } = await admin.from('diary_entries').delete().eq('id', ex[0].id)
-      if (error) throw new Error(error.message)
-      return `✓ Tagebuch-Eintrag vom ${day} gelöscht.`
     }
 
     case 'list_goals': {
@@ -1626,8 +1579,8 @@ Deno.serve(async (req) => {
         return respond(rpcResult(id, {
           protocolVersion: (params.protocolVersion as string) || '2025-06-18',
           capabilities: { tools: {} },
-          serverInfo: { name: 'fitness-app', title: 'Fitness-App (David & Svenja)', version: '2.0.0' },
-          instructions: 'Voller Zugriff auf die Fitness-App von David & Svenja. Jedes Tool braucht user="david" oder "svenja" – im Zweifel nachfragen. Bereiche: Trainingsplan (Tage & Übungen anlegen/ändern/verschieben/löschen), Krafttrainings (get_workout zeigt Sätze mit Kurz-IDs → update_set/delete_sets korrigieren, update_workout/delete_workout, exercise_history für PRs), Ausdauer (list/log/update/delete_cardio), Kalorien (loggen, get_calories/list_calorie_logs zeigen Kurz-IDs [xxxxxxxx] → update_calorie_log/delete_calorie_logs; Ziel per get_calorie_settings/set_calorie_target), Mahlzeiten (save/update/delete_meal, log_saved_meal auch anteilig: portion 0.25), Gewicht & Körpermaße (log/update/delete), Tagebuch, Ziele, Wochenziel, Statistiken, Einstellungen. Bei Zutaten Kalorien/Makros selbst recherchieren und mitgeben; Mealie-Rezepte: Nährwerte aus Mealie holen, dann save_meal oder log_ingredients. Falsche oder doppelte Einträge direkt korrigieren statt einen Gegeneintrag zu loggen.'
+          serverInfo: { name: 'fitness-app', title: 'Fitness-App (David & Svenja)', version: '2.1.0' },
+          instructions: 'Voller Zugriff auf die Fitness-App von David & Svenja. Jedes Tool braucht user="david" oder "svenja" – im Zweifel nachfragen. Bereiche: Trainingsplan (Tage & Übungen anlegen/ändern/verschieben/löschen), Krafttrainings (get_workout zeigt Sätze mit Kurz-IDs → update_set/delete_sets korrigieren, update_workout/delete_workout, exercise_history für PRs), Ausdauer (list/log/update/delete_cardio), Kalorien (loggen, get_calories/list_calorie_logs zeigen Kurz-IDs [xxxxxxxx] → update_calorie_log/delete_calorie_logs; Ziel per get_calorie_settings/set_calorie_target), Mahlzeiten (save/update/delete_meal, log_saved_meal auch anteilig: portion 0.25), Gewicht & Körpermaße (log/update/delete), Trainings-Tagebuch (list_diary; Notiz/Bewertung per update_workout), Ziele, Wochenziel, Statistiken, Einstellungen. Bei Zutaten Kalorien/Makros selbst recherchieren und mitgeben; Mealie-Rezepte: Nährwerte aus Mealie holen, dann save_meal oder log_ingredients. Falsche oder doppelte Einträge direkt korrigieren statt einen Gegeneintrag zu loggen.'
         }))
       case 'ping':
         return respond(rpcResult(id, {}))

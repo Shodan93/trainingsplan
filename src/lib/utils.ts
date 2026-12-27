@@ -4,8 +4,11 @@ export function cls(...parts: (string | false | null | undefined)[]) {
 
 // Akzeptiert Komma UND Punkt als Dezimaltrennzeichen (z. B. "1,5" und "1.5")
 export function parseNum(raw: string): number | null {
-  const norm = raw.replace(',', '.').trim()
+  let norm = String(raw ?? '').trim().replace(/\s/g, '')
   if (norm === '') return null
+  // "1.200" / "1.200,5": Punkt als Tausendertrenner, wenn danach genau 3 Ziffern folgen und ein Komma vorkommt
+  if (norm.includes(',')) norm = norm.replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')
+  if (!/^-?\d*\.?\d+$|^-?\d+\.$/.test(norm)) return null
   const n = parseFloat(norm)
   return isNaN(n) ? null : n
 }
@@ -108,4 +111,33 @@ export function vibrate(pattern: number | number[]) {
   if ('vibrate' in navigator) {
     try { navigator.vibrate(pattern) } catch { /* ignore */ }
   }
+}
+
+// Netzfehler (kein Empfang, Timeout) von echten Server-Fehlern unterscheiden
+export function isNetworkError(e: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
+  const msg = String((e as { message?: string })?.message ?? e ?? '')
+  return /failed to fetch|networkerror|load failed|network request failed|fetch failed|timeout/i.test(msg)
+}
+
+// Deutsche Zahlendarstellung (Komma als Dezimaltrenner)
+export function fmtNum(v: number | null | undefined, digits = 1): string {
+  if (v == null || !Number.isFinite(Number(v))) return '–'
+  return Number(v).toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+export function fmtInt(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(Number(v))) return '–'
+  return Math.round(Number(v)).toLocaleString('de-DE')
+}
+// Zahl für Eingabefelder: Komma, ohne überflüssige Nullen
+export function numInput(v: number | null | undefined): string {
+  return v == null ? '' : String(Number(v)).replace('.', ',')
+}
+
+export function uuid(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+    const r = (Math.random() * 16) | 0
+    return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+  })
 }

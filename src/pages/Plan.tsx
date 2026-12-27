@@ -1,26 +1,27 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../lib/auth'
 import {
-  getPartners, getActivePlan, getDays, getDayExercises, createEmptyPlan,
-  updatePlan, updateExercise, addExercise, deleteExercise, addDay, updateDay, deleteDay, reorderExercises
+  getPartners, getActivePlan, getDays, getDayExercises, createEmptyPlan, getKnownExercises,
+  updatePlan, updateExercise, addExercise, deleteExercise, addDay, updateDay, deleteDay, reorderExercises, reorderDays
 } from '../lib/db'
 import { Plan, PlanDay, PlanExercise, Profile, MUSCLE_LABELS, MUSCLE_HEX } from '../lib/types'
-import { PageSkeleton, Modal, Chip, EmptyState } from '../components/ui'
-import { fmtWeight, cls, parseNum, EFFORT, effortInfo } from '../lib/utils'
+import { PageSkeleton, Modal, Chip, EmptyState, IconButton, AsyncButton, confirmDialog, toast, toastError } from '../components/ui'
+import { Icon } from '../components/icons'
+import { fmtWeight, cls, parseNum, numInput, EFFORT, effortInfo } from '../lib/utils'
+import { ExerciseHint, suggestExercises } from '../lib/exercises'
 import {
   DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEndEvent
 } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, useSortable, arrayMove } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 
-
 const GROUPS = Object.keys(MUSCLE_LABELS)
 
 export default function PlanPage() {
   const { profile } = useAuth()
   const qc = useQueryClient()
-  const invalidatePlanCaches = () => { qc.invalidateQueries({ queryKey: ['workout-picker'] }); qc.invalidateQueries({ queryKey: ['dashboard'] }) }
+  const invalidatePlanCaches = () => ['workout-picker', 'today'].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
   const [people, setPeople] = useState<Profile[]>([])
   const [viewId, setViewId] = useState<string>('')
   const [plan, setPlan] = useState<Plan | null>(null)
@@ -30,26 +31,28 @@ export default function PlanPage() {
   const [loading, setLoading] = useState(true)
   const [edit, setEdit] = useState(false)
   const [editEx, setEditEx] = useState<PlanExercise | null>(null)
+  const [showEx, setShowEx] = useState<PlanExercise | null>(null)
   const [editPlanMeta, setEditPlanMeta] = useState(false)
   const [editDay, setEditDay] = useState<PlanDay | null>(null)
-  const [orderDirty, setOrderDirty] = useState(false)
-  const [confirmSave, setConfirmSave] = useState(false)
+  const [known, setKnown] = useState<ExerciseHint[]>([])
 
   const isOwn = viewId === profile?.id
 
   const load = useCallback(async (uid: string) => {
     setLoading(true)
-    const pl = await getActivePlan(uid)
-    setPlan(pl)
-    if (pl) {
-      const d = await getDays(pl.id)
-      setDays(d)
-      setOpenDay((cur) => cur && d.some(x => x.id === cur) ? cur : d[0]?.id ?? null)
-      const ex = await getDayExercises(d.map(x => x.id))
-      const grouped: Record<string, PlanExercise[]> = {}
-      ex.forEach(e => { (grouped[e.plan_day_id] ??= []).push(e) })
-      setExByDay(grouped)
-    } else { setDays([]); setExByDay({}) }
+    try {
+      const pl = await getActivePlan(uid)
+      setPlan(pl)
+      if (pl) {
+        const d = await getDays(pl.id)
+        setDays(d)
+        setOpenDay((cur) => cur && d.some(x => x.id === cur) ? cur : d[0]?.id ?? null)
+        const ex = await getDayExercises(d.map(x => x.id))
+        const grouped: Record<string, PlanExercise[]> = {}
+        ex.forEach(e => { (grouped[e.plan_day_id] ??= []).push(e) })
+        setExByDay(grouped)
+      } else { setDays([]); setExByDay({}) }
+    } catch (e) { toastError(e) }
     setLoading(false)
   }, [])
 
@@ -60,146 +63,144 @@ export default function PlanPage() {
       setPeople([profile, ...ps])
       setViewId(profile.id)
     })
+    getKnownExercises().then(setKnown).catch(() => {})
   }, [profile])
 
   useEffect(() => { if (viewId) load(viewId) }, [viewId, load])
 
-  // Drag & Drop: Reihenfolge nur lokal ändern (Speichern erst per Dialog)
+  // Ziehen & Ablegen: Reihenfolge wird sofort gespeichert
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
-  function handleDragEnd(dayId: string, e: DragEndEvent) {
+  async function handleDragEnd(dayId: string, e: DragEndEvent) {
     const { active, over } = e
     if (!over || active.id === over.id) return
     const list = exByDay[dayId] ?? []
     const oldI = list.findIndex(x => x.id === active.id)
     const newI = list.findIndex(x => x.id === over.id)
     if (oldI < 0 || newI < 0) return
-    setExByDay(prev => ({ ...prev, [dayId]: arrayMove(list, oldI, newI) }))
-    setOrderDirty(true)
-  }
-
-  async function saveOrder() {
-    for (const d of days) {
-      const list = exByDay[d.id]
-      if (list && list.length) await reorderExercises(list.map(x => x.id))
+    const next = arrayMove(list, oldI, newI)
+    setExByDay(prev => ({ ...prev, [dayId]: next }))
+    try {
+      await reorderExercises(next.map(x => x.id))
+      invalidatePlanCaches()
+    } catch (err) {
+      toastError(err)
+      setExByDay(prev => ({ ...prev, [dayId]: list }))
     }
-    setOrderDirty(false)
-    setConfirmSave(false)
-    setEdit(false)
-    invalidatePlanCaches()
   }
-  function finishEditing() {
-    if (orderDirty) setConfirmSave(true)
-    else setEdit(false)
+  async function moveDay(index: number, dir: -1 | 1) {
+    const j = index + dir
+    if (j < 0 || j >= days.length) return
+    const next = arrayMove(days, index, j)
+    setDays(next)
+    try { await reorderDays(next.map(d => d.id)); invalidatePlanCaches() }
+    catch (err) { toastError(err); setDays(days) }
   }
 
   if (loading && !plan) return <PageSkeleton rows={4} />
 
   return (
     <div className="space-y-4 py-2">
-      <div className="flex items-center justify-between pt-2">
-        <h1 className="text-2xl font-bold">Plan</h1>
+      <div className="flex items-center justify-between pt-2 gap-3">
+        <h1 className="text-2xl font-bold font-display">Plan</h1>
         {isOwn && plan && (
-          <button className={cls('btn', edit ? 'btn-accent' : 'btn-ghost')} onClick={() => edit ? finishEditing() : setEdit(true)}>
-            {edit ? '✓ Fertig' : '✏️ Bearbeiten'}
+          <button className={cls('btn-sm', edit ? 'btn-primary' : 'btn-ghost')} onClick={() => setEdit(e => !e)}>
+            <Icon name={edit ? 'check' : 'pencil'} size={16} /> {edit ? 'Fertig' : 'Bearbeiten'}
           </button>
         )}
       </div>
 
-      {/* Person switcher */}
+      {/* Wessen Plan */}
       {people.length > 1 && (
-        <div className="flex gap-2">
+        <div className="flex gap-1 bg-white/[0.06] rounded-2xl p-1">
           {people.map(p => (
             <button key={p.id} onClick={() => { setViewId(p.id); setEdit(false) }}
-              className={cls('btn flex-1', viewId === p.id ? 'btn-primary' : 'btn-ghost')}>
-              {p.avatar_emoji} {p.id === profile?.id ? 'Mein Plan' : p.display_name}
+              className={cls('flex-1 min-h-[40px] rounded-xl text-sm font-semibold truncate px-2', viewId === p.id ? 'bg-surface2 text-white' : 'text-white/60')}>
+              {p.id === profile?.id ? 'Mein Plan' : p.display_name}
             </button>
           ))}
         </div>
       )}
 
       {!plan ? (
-        <div className="space-y-3">
-          <EmptyState icon="📋" title="Noch kein Plan"
-            hint={isOwn ? 'Erstelle deinen Plan – danach fügst du Trainingstage und Übungen hinzu.' : 'Hier wurde noch kein Plan angelegt.'} />
+        <EmptyState icon="note" title="Noch kein Plan"
+          hint={isOwn ? 'Erstelle deinen Plan – danach fügst du Trainingstage und Übungen hinzu.' : 'Hier wurde noch kein Plan angelegt.'}>
           {isOwn && (
-            <button className="btn-primary w-full !py-3" onClick={async () => {
+            <AsyncButton className="btn-primary" busyLabel="Wird angelegt…" onClick={async () => {
               if (!profile) return
               await createEmptyPlan(profile.id)
               await load(profile.id)
               setEdit(true)
-            }}>+ Plan erstellen</button>
+            }}><Icon name="plus" size={18} /> Plan erstellen</AsyncButton>
           )}
-        </div>
+        </EmptyState>
       ) : (
         <>
-          {/* Plan-Info (Name dezent – Trainings werden über Tag + Hauptübung benannt) */}
-          <div className="card">
-            <div className="flex items-start justify-between gap-2">
-              <p className="text-xs uppercase tracking-wide text-white/40">{plan.name}</p>
-              {isOwn && edit && <button className="btn-ghost !px-2 !py-1 text-xs" onClick={() => setEditPlanMeta(true)}>✏️</button>}
+          {/* Plan-Info */}
+          {(plan.progression_note || plan.medical_note || edit) && (
+            <div className="card">
+              <div className="flex items-center justify-between gap-2">
+                <p className="eyebrow">{plan.name}</p>
+                {isOwn && edit && <IconButton icon="pencil" label="Plan-Angaben bearbeiten" onClick={() => setEditPlanMeta(true)} className="-my-2 -mr-2" />}
+              </div>
+              {plan.progression_note && <p className="text-sm text-white/70 mt-2 leading-relaxed">{plan.progression_note}</p>}
+              {plan.medical_note && (
+                <div className="mt-3 text-sm bg-danger/10 border border-danger/25 rounded-xl p-3 text-danger leading-relaxed flex gap-2">
+                  <Icon name="warn" size={18} className="mt-0.5" /><span>{plan.medical_note}</span>
+                </div>
+              )}
             </div>
-            {plan.progression_note && <p className="text-xs text-white/55 mt-2 leading-relaxed">{plan.progression_note}</p>}
-            {plan.color_legend && (
-              <div className="flex flex-wrap gap-1.5 mt-3">
-                {Object.entries(plan.color_legend).map(([c, label]) => (
-                  <span key={c} className="text-[11px] text-white/60 bg-white/5 px-2 py-0.5 rounded-full">{c} {label}</span>
-                ))}
-              </div>
-            )}
-            {plan.medical_note && (
-              <div className="mt-3 text-xs bg-danger/10 border border-danger/20 rounded-xl p-2.5 text-red-200/90 leading-relaxed">
-                {plan.medical_note}
-              </div>
-            )}
-          </div>
+          )}
 
-          {/* Days */}
-          {days.map(day => {
+          {/* Trainingstage */}
+          {days.map((day, dayIndex) => {
             const list = exByDay[day.id] ?? []
             const isOpen = openDay === day.id
-            const mainEx = list[0]?.name
             return (
               <div key={day.id} className="card !p-0 overflow-hidden">
-                <button className="w-full flex items-center justify-between p-4" onClick={() => setOpenDay(isOpen ? null : day.id)}>
-                  <div className="text-left min-w-0">
-                    <p className="font-bold truncate">{day.weekday} · {day.title}</p>
-                    <p className="text-xs text-white/45">{day.effort} · {list.length} Übungen</p>
-                    {mainEx && <p className="text-xs text-primary/80 mt-0.5 truncate">{mainEx}</p>}
-                  </div>
-                  <span className={cls('transition-transform text-white/40 shrink-0', isOpen && 'rotate-180')}>▾</span>
-                </button>
+                <div className="flex items-center">
+                  <button className="flex-1 min-w-0 flex items-center justify-between gap-3 p-4 text-left" onClick={() => setOpenDay(isOpen ? null : day.id)} aria-expanded={isOpen}>
+                    <div className="min-w-0">
+                      <p className="font-bold truncate">{day.weekday} · {day.title}</p>
+                      <p className="text-xs text-white/60">{[day.effort, `${list.length} Übungen`].filter(Boolean).join(' · ')}</p>
+                    </div>
+                    <Icon name="down" size={18} className={cls('transition-transform text-white/60', isOpen && 'rotate-180')} />
+                  </button>
+                  {edit && isOwn && (
+                    <div className="flex pr-1">
+                      <IconButton icon="arrowUp" label="Tag nach oben" disabled={dayIndex === 0} onClick={() => moveDay(dayIndex, -1)} />
+                      <IconButton icon="arrowDown" label="Tag nach unten" disabled={dayIndex === days.length - 1} onClick={() => moveDay(dayIndex, 1)} />
+                    </div>
+                  )}
+                </div>
                 {isOpen && (
                   <div className="px-3 pb-3 space-y-2">
-                    {edit && isOwn && list.length > 1 && (
-                      <p className="text-[11px] text-white/40 px-1">Reihenfolge ändern: am Griff ⠿ gedrückt halten und ziehen.</p>
-                    )}
                     {edit && isOwn ? (
                       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => handleDragEnd(day.id, e)}>
                         <SortableContext items={list.map(x => x.id)} strategy={verticalListSortingStrategy}>
-                          {list.map(ex => (
-                            <SortableExercise key={ex.id} ex={ex} onEdit={() => setEditEx(ex)} />
-                          ))}
+                          {list.map(ex => <SortableExercise key={ex.id} ex={ex} onEdit={() => setEditEx(ex)} />)}
                         </SortableContext>
                       </DndContext>
                     ) : (
-                      list.map(ex => (
-                        <ExerciseRow key={ex.id} ex={ex} edit={false} onEdit={() => setEditEx(ex)} />
-                      ))
+                      list.map(ex => <ExerciseRow key={ex.id} ex={ex} onOpen={() => setShowEx(ex)} />)
                     )}
+                    {!list.length && !edit && <p className="text-sm text-white/60 px-1 py-2">Noch keine Übungen.</p>}
                     {edit && isOwn && (
-                      <button className="btn-ghost w-full text-sm" onClick={() => setEditEx({
-                        id: '', plan_day_id: day.id, exercise_id: null, name: '', muscle_group: 'other',
-                        color: '⚪', sets: 3, rep_min: 8, rep_max: 12, per_side: false, is_home: false,
-                        is_warning: false, target_weight: null, unit: 'kg', cue: '', technique: '', effort_code: 'rir12', sort_order: list.length + 1
-                      })}>+ Übung hinzufügen</button>
-                    )}
-                    {edit && isOwn && (
-                      <div className="flex gap-2 pt-1">
-                        <button className="btn-ghost flex-1 text-xs" onClick={() => setEditDay(day)}>Tag bearbeiten</button>
-                        <button className="btn-danger flex-1 text-xs" onClick={async () => {
-                          if (confirm('Diesen Tag löschen?')) { await deleteDay(day.id); load(viewId); invalidatePlanCaches() }
-                        }}>Tag löschen</button>
-                      </div>
+                      <>
+                        <button className="btn-ghost w-full text-sm" onClick={() => setEditEx({
+                          id: '', plan_day_id: day.id, exercise_id: null, name: '', muscle_group: 'other',
+                          color: '⚪', sets: 3, rep_min: 8, rep_max: 12, per_side: false, is_home: false,
+                          is_warning: false, target_weight: null, unit: 'kg', cue: '', technique: '', effort_code: 'rir12', sort_order: list.length + 1
+                        })}><Icon name="plus" size={16} /> Übung hinzufügen</button>
+                        <div className="flex gap-2">
+                          <button className="btn-ghost btn-sm flex-1" onClick={() => setEditDay(day)}><Icon name="pencil" size={14} /> Tag bearbeiten</button>
+                          <AsyncButton className="btn-ghost btn-sm flex-1 !text-danger" onClick={async () => {
+                            if (!await confirmDialog({ title: `„${day.title}" löschen?`, body: `Der Tag und seine ${list.length} Übungen werden aus dem Plan entfernt. Bereits absolvierte Trainings bleiben im Verlauf.`, confirm: 'Löschen', danger: true })) return
+                            await deleteDay(day.id)
+                            await load(viewId); invalidatePlanCaches()
+                            toast('Trainingstag gelöscht')
+                          }}><Icon name="trash" size={14} /> Tag löschen</AsyncButton>
+                        </div>
+                      </>
                     )}
                   </div>
                 )}
@@ -209,38 +210,27 @@ export default function PlanPage() {
 
           {edit && isOwn && (
             <button className="btn-ghost w-full" onClick={() => setEditDay({
-              id: '', plan_id: plan.id, weekday: 'Mo', title: 'Neuer Tag', effort: '🟡 Mittel', sort_order: days.length + 1
-            })}>+ Trainingstag hinzufügen</button>
+              id: '', plan_id: plan.id, weekday: 'Mo', title: '', effort: '', sort_order: days.length + 1
+            })}><Icon name="plus" size={18} /> Trainingstag hinzufügen</button>
+          )}
+          {!days.length && !edit && isOwn && (
+            <EmptyState icon="calendar" title="Noch keine Trainingstage" hint="Tippe oben auf „Bearbeiten“, um deinen ersten Tag anzulegen." />
           )}
         </>
       )}
 
-      {/* Exercise editor */}
       {editEx && plan && (
-        <ExerciseEditor ex={editEx} onClose={() => setEditEx(null)}
+        <ExerciseEditor ex={editEx} known={known} onClose={() => setEditEx(null)}
           onSaved={() => { setEditEx(null); load(viewId); invalidatePlanCaches() }} />
       )}
-      {/* Plan meta editor */}
+      {showEx && <ExerciseDetail ex={showEx} onClose={() => setShowEx(null)} />}
       {editPlanMeta && plan && (
         <PlanMetaEditor plan={plan} onClose={() => setEditPlanMeta(false)}
           onSaved={() => { setEditPlanMeta(false); load(viewId) }} />
       )}
-      {/* Day editor */}
       {editDay && (
         <DayEditor day={editDay} onClose={() => setEditDay(null)}
           onSaved={() => { setEditDay(null); load(viewId); invalidatePlanCaches() }} />
-      )}
-      {/* Speichern-Bestätigung beim Beenden des Bearbeitens */}
-      {confirmSave && (
-        <Modal open onClose={() => setConfirmSave(false)} title="Änderungen speichern?">
-          <div className="space-y-4">
-            <p className="text-white/75">Du hast die Reihenfolge der Übungen geändert. Möchtest du das speichern?</p>
-            <div className="flex gap-2">
-              <button className="btn-ghost flex-1" onClick={() => { setConfirmSave(false); setOrderDirty(false); setEdit(false); load(viewId) }}>Verwerfen</button>
-              <button className="btn-primary flex-1" onClick={saveOrder}>Speichern</button>
-            </div>
-          </div>
-        </Modal>
       )}
     </div>
   )
@@ -249,117 +239,189 @@ export default function PlanPage() {
 function SortableExercise({ ex, onEdit }: { ex: PlanExercise; onEdit: () => void }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: ex.id })
   const style: React.CSSProperties = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.6 : 1,
-    zIndex: isDragging ? 20 : undefined
+    transform: CSS.Transform.toString(transform), transition,
+    opacity: isDragging ? 0.6 : 1, zIndex: isDragging ? 20 : undefined, position: 'relative'
   }
-  const handle = (
-    <button ref={setActivatorNodeRef} {...attributes} {...listeners}
-      className="text-white/40 text-2xl leading-none px-1 self-stretch flex items-center cursor-grab active:cursor-grabbing"
-      style={{ touchAction: 'none' }} aria-label="Zum Verschieben ziehen">⠿</button>
-  )
   return (
-    <div ref={setNodeRef} style={style}>
-      <ExerciseRow ex={ex} edit onEdit={onEdit} handle={handle} />
-    </div>
-  )
-}
-
-function ExerciseRow({ ex, edit, onEdit, handle }:
-  { ex: PlanExercise; edit: boolean; onEdit: () => void; handle?: React.ReactNode }) {
-  return (
-    <div className="bg-surface2 rounded-xl p-3 flex items-start gap-2.5" style={{ borderLeft: `3px solid ${MUSCLE_HEX[ex.muscle_group] ?? '#64748b'}` }}>
-      {handle}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          <p className="font-semibold">{ex.name}</p>
-          {ex.is_warning && <Chip color="#ef4444">Hinweis</Chip>}
-          {ex.is_home && <Chip color="#3b82f6">Zuhause</Chip>}
-        </div>
-        <p className="text-sm text-white/60 mt-0.5">
-          {ex.sets} × {ex.rep_min}–{ex.rep_max}{ex.per_side ? '/Seite' : ''}
-          {ex.target_weight != null && <> · <span className="text-white/85 font-semibold">{fmtWeight(ex.target_weight, ex.unit)}</span></>}
-          <span className="text-white/35"> · {effortInfo(ex.effort_code).label}</span>
-        </p>
-        {ex.cue && <p className="text-xs text-white/40 mt-1 leading-snug">{ex.cue}</p>}
+    <div ref={setNodeRef} style={style} className="bg-surface2 rounded-xl flex items-center">
+      <button ref={setActivatorNodeRef} {...attributes} {...listeners}
+        className="w-11 self-stretch grid place-items-center text-white/60 cursor-grab active:cursor-grabbing shrink-0"
+        style={{ touchAction: 'none' }} aria-label={`${ex.name} verschieben`}><Icon name="grip" size={20} strokeWidth={2.6} /></button>
+      <div className="flex-1 min-w-0 py-3">
+        <p className="font-semibold truncate">{ex.name}</p>
+        <p className="text-sm text-white/70">{ex.sets} × {ex.rep_min}–{ex.rep_max}{ex.target_weight != null && ` · ${fmtWeight(ex.target_weight, ex.unit)}`}</p>
       </div>
-      {edit && <button className="btn-ghost !px-2 !py-1 text-sm shrink-0" onPointerDown={e => e.stopPropagation()} onClick={onEdit}>✏️</button>}
+      <IconButton icon="pencil" label={`${ex.name} bearbeiten`} onClick={onEdit} />
     </div>
   )
 }
 
-function ExerciseEditor({ ex, onClose, onSaved }: { ex: PlanExercise; onClose: () => void; onSaved: () => void }) {
+function ExerciseRow({ ex, onOpen }: { ex: PlanExercise; onOpen: () => void }) {
+  return (
+    <button onClick={onOpen} className="w-full text-left bg-surface2 rounded-xl p-3 flex items-start gap-3 active:scale-[0.99] transition">
+      <span className="w-1 self-stretch rounded-full shrink-0" style={{ background: MUSCLE_HEX[ex.muscle_group] ?? '#64748b' }} />
+      <span className="flex-1 min-w-0">
+        <span className="flex items-center gap-2 flex-wrap">
+          <span className="font-semibold">{ex.name}</span>
+          {ex.is_warning && <Chip className="!bg-danger/15 !text-danger">Hinweis</Chip>}
+          {ex.is_home && <Chip>Zuhause</Chip>}
+        </span>
+        <span className="block text-sm text-white/70 mt-0.5">
+          {ex.sets} × {ex.rep_min}–{ex.rep_max}{ex.per_side ? '/Seite' : ''}
+          {ex.target_weight != null && <> · <b className="text-white">{fmtWeight(ex.target_weight, ex.unit)}</b></>}
+          <span className="text-white/60"> · {effortInfo(ex.effort_code).label}</span>
+        </span>
+        {ex.cue && <span className="block text-xs text-white/60 mt-1 leading-snug line-clamp-2">{ex.cue}</span>}
+      </span>
+      {(ex.technique || ex.cue) && <Icon name="info" size={18} className="text-white/60 mt-0.5" />}
+    </button>
+  )
+}
+
+// Übung ansehen: Ausführung und Hinweise auch außerhalb des Trainings
+function ExerciseDetail({ ex, onClose }: { ex: PlanExercise; onClose: () => void }) {
+  const eff = effortInfo(ex.effort_code)
+  return (
+    <Modal open onClose={onClose} title={ex.name}>
+      <div className="space-y-3 text-sm">
+        <p className="text-white/80">
+          {ex.sets} × {ex.rep_min}–{ex.rep_max}{ex.per_side ? ' pro Seite' : ''}{ex.target_weight != null && ` · ${fmtWeight(ex.target_weight, ex.unit)}`} · {MUSCLE_LABELS[ex.muscle_group] ?? ex.muscle_group}
+        </p>
+        <div className="rounded-xl bg-surface2 p-3">
+          <p className="font-semibold">{eff.label}</p>
+          <p className="text-white/70 mt-1 leading-relaxed">{eff.explain}</p>
+        </div>
+        {ex.cue && (
+          <div className={cls('rounded-xl p-3 leading-relaxed', ex.is_warning ? 'bg-danger/10 border border-danger/25 text-danger' : 'bg-surface2 text-white/80')}>{ex.cue}</div>
+        )}
+        {ex.technique && (
+          <div>
+            <p className="eyebrow mb-1.5">Ausführung</p>
+            <p className="text-white/80 leading-relaxed whitespace-pre-wrap">{ex.technique}</p>
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+function IntStepper({ label, value, onChange, min = 1, max = 99 }: { label: string; value: number; onChange: (v: number) => void; min?: number; max?: number }) {
+  return (
+    <div>
+      <span className="label">{label}</span>
+      <div className="flex items-stretch bg-surface2 border border-white/10 rounded-xl h-11 overflow-hidden">
+        <button type="button" className="w-9 grid place-items-center text-white/70 active:bg-white/10" aria-label={`${label} verringern`} onClick={() => onChange(Math.max(min, value - 1))}><Icon name="minus" size={16} /></button>
+        <span className="flex-1 grid place-items-center font-bold tabular-nums">{value}</span>
+        <button type="button" className="w-9 grid place-items-center text-white/70 active:bg-white/10" aria-label={`${label} erhöhen`} onClick={() => onChange(Math.min(max, value + 1))}><Icon name="plus" size={16} /></button>
+      </div>
+    </div>
+  )
+}
+
+function ExerciseEditor({ ex, known, onClose, onSaved }: { ex: PlanExercise; known: ExerciseHint[]; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState<PlanExercise>(ex)
-  const [busy, setBusy] = useState(false)
+  const [weight, setWeight] = useState(numInput(ex.target_weight))
+  const [more, setMore] = useState(!!(ex.cue || ex.technique || ex.per_side || ex.is_home || ex.is_warning))
+  const [picked, setPicked] = useState(false)
   const isNew = !ex.id
   const set = (patch: Partial<PlanExercise>) => setF(p => ({ ...p, ...patch }))
+  const hints = useMemo(() => picked ? [] : suggestExercises(f.name, known), [f.name, known, picked])
+  const valid = f.name.trim().length > 0 && f.rep_min <= f.rep_max
 
   async function save() {
-    if (!f.name.trim()) return
-    setBusy(true)
+    if (!valid) return
     const payload = {
       plan_day_id: f.plan_day_id, name: f.name.trim(), muscle_group: f.muscle_group, color: f.color,
       sets: f.sets, rep_min: f.rep_min, rep_max: f.rep_max, per_side: f.per_side, is_home: f.is_home,
-      is_warning: f.is_warning, target_weight: f.target_weight, unit: f.unit, cue: f.cue,
+      is_warning: f.is_warning, target_weight: parseNum(weight), unit: f.unit, cue: f.cue,
       technique: f.technique, effort_code: f.effort_code || 'rir12', sort_order: f.sort_order
     }
     if (isNew) await addExercise(payload)
     else await updateExercise(f.id, payload)
-    setBusy(false); onSaved()
+    toast(isNew ? 'Übung hinzugefügt' : 'Übung gespeichert')
+    onSaved()
   }
 
   return (
     <Modal open onClose={onClose} title={isNew ? 'Übung hinzufügen' : 'Übung bearbeiten'}>
       <div className="space-y-3">
         <div>
-          <label className="label">Name</label>
-          <input className="input" value={f.name} onChange={e => set({ name: e.target.value })} autoFocus />
+          <label className="label" htmlFor="pe-name">Name</label>
+          <input id="pe-name" className="input" value={f.name} autoFocus={isNew} autoComplete="off" placeholder="z. B. Bankdrücken"
+            onChange={e => { setPicked(false); set({ name: e.target.value }) }} />
+          {hints.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5" aria-label="Vorschläge">
+              {hints.map(h => (
+                <button key={h.name} type="button" onClick={() => { set({ name: h.name, muscle_group: GROUPS.includes(h.muscle_group) ? h.muscle_group : f.muscle_group }); setPicked(true) }}
+                  className="min-h-[36px] px-3 rounded-full bg-white/[0.08] text-sm active:scale-95 transition flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ background: MUSCLE_HEX[h.muscle_group] ?? '#64748b' }} />{h.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <IntStepper label="Sätze" value={f.sets} onChange={v => set({ sets: v })} max={12} />
+          <IntStepper label="Wdh. von" value={f.rep_min} onChange={v => set({ rep_min: v, rep_max: Math.max(v, f.rep_max) })} />
+          <IntStepper label="Wdh. bis" value={f.rep_max} onChange={v => set({ rep_max: v, rep_min: Math.min(v, f.rep_min) })} />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="label">Muskelgruppe</label>
-            <select className="input" value={f.muscle_group} onChange={e => set({ muscle_group: e.target.value })}>
+            <label className="label" htmlFor="pe-weight">Gewicht ({f.unit})</label>
+            <input id="pe-weight" className="input" type="text" inputMode="decimal" value={weight} placeholder="ohne" onChange={e => setWeight(e.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="pe-group">Muskelgruppe</label>
+            <select id="pe-group" className="input" value={f.muscle_group} onChange={e => set({ muscle_group: e.target.value })}>
               {GROUPS.map(g => <option key={g} value={g}>{MUSCLE_LABELS[g]}</option>)}
             </select>
           </div>
-          <div>
-            <label className="label">Anstrengung</label>
-            <select className="input" value={f.effort_code || 'rir12'} onChange={e => set({ effort_code: e.target.value })}>
-              {Object.entries(EFFORT).map(([code, v]) => <option key={code} value={code}>{v.label}</option>)}
-            </select>
-          </div>
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          <div><label className="label">Sätze</label><input className="input" type="number" value={f.sets} onChange={e => set({ sets: +e.target.value })} /></div>
-          <div><label className="label">Reps min</label><input className="input" type="number" value={f.rep_min} onChange={e => set({ rep_min: +e.target.value })} /></div>
-          <div><label className="label">Reps max</label><input className="input" type="number" value={f.rep_max} onChange={e => set({ rep_max: +e.target.value })} /></div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div><label className="label">Gewicht ({f.unit})</label>
-            <input className="input" type="text" inputMode="decimal" value={f.target_weight ?? ''} placeholder="–"
-              onChange={e => set({ target_weight: parseNum(e.target.value) })} /></div>
-          <div><label className="label">Einheit</label>
-            <select className="input" value={f.unit} onChange={e => set({ unit: e.target.value })}>
-              <option value="kg">kg</option><option value="lbs">lbs</option>
-            </select></div>
         </div>
         <div>
-          <label className="label">Haltungshinweis / Kommentar</label>
-          <textarea className="input min-h-[70px]" value={f.cue ?? ''} onChange={e => set({ cue: e.target.value })} />
+          <label className="label" htmlFor="pe-effort">Anstrengung</label>
+          <select id="pe-effort" className="input" value={f.effort_code || 'rir12'} onChange={e => set({ effort_code: e.target.value })}>
+            {Object.entries(EFFORT).map(([code, v]) => <option key={code} value={code}>{v.label}</option>)}
+          </select>
         </div>
-        <div>
-          <label className="label">Ausführung im Detail</label>
-          <textarea className="input min-h-[90px]" value={f.technique ?? ''} onChange={e => set({ technique: e.target.value })} placeholder="Schritt-für-Schritt-Anleitung…" />
-        </div>
-        <div className="flex flex-wrap gap-4 py-1">
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.per_side} onChange={e => set({ per_side: e.target.checked })} /> Pro Seite</label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.is_home} onChange={e => set({ is_home: e.target.checked })} /> Zuhause</label>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.is_warning} onChange={e => set({ is_warning: e.target.checked })} /> ⚠️ Hinweis</label>
-        </div>
+
+        {!more ? (
+          <button className="text-sm text-white/60 underline underline-offset-4 min-h-[40px]" onClick={() => setMore(true)}>Hinweise, Ausführung und weitere Angaben</button>
+        ) : (
+          <>
+            <div>
+              <label className="label" htmlFor="pe-cue">Haltungshinweis</label>
+              <textarea id="pe-cue" className="input min-h-[64px]" value={f.cue ?? ''} onChange={e => set({ cue: e.target.value })} />
+            </div>
+            <div>
+              <label className="label" htmlFor="pe-tech">Ausführung im Detail</label>
+              <textarea id="pe-tech" className="input min-h-[90px]" value={f.technique ?? ''} onChange={e => set({ technique: e.target.value })} placeholder="Schritt für Schritt …" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="label" htmlFor="pe-unit">Einheit</label>
+                <select id="pe-unit" className="input" value={f.unit} onChange={e => set({ unit: e.target.value })}>
+                  <option value="kg">kg</option><option value="lbs">lbs</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-x-5 gap-y-1">
+              {([['per_side', 'Pro Seite'], ['is_home', 'Zuhause'], ['is_warning', 'Als Warnhinweis zeigen']] as const).map(([k, l]) => (
+                <label key={k} className="flex items-center gap-2 text-sm min-h-[40px]">
+                  <input type="checkbox" className="w-5 h-5 accent-primary" checked={f[k]} onChange={e => set({ [k]: e.target.checked })} /> {l}
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+
         <div className="flex gap-2 pt-1">
-          {!isNew && <button className="btn-danger" onClick={async () => { if (confirm('Übung löschen?')) { await deleteExercise(f.id); onSaved() } }}>Löschen</button>}
-          <button className="btn-primary flex-1" disabled={busy} onClick={save}>{busy ? 'Speichern…' : 'Speichern'}</button>
+          {!isNew && (
+            <AsyncButton className="btn-ghost !text-danger" aria-label="Übung löschen" onClick={async () => {
+              if (!await confirmDialog({ title: `„${f.name}" aus dem Plan löschen?`, body: 'Bisherige Trainings mit dieser Übung bleiben im Verlauf.', confirm: 'Löschen', danger: true })) return
+              await deleteExercise(f.id); toast('Übung gelöscht'); onSaved()
+            }}><Icon name="trash" size={18} /></AsyncButton>
+          )}
+          <AsyncButton className="btn-primary flex-1" disabled={!valid} onClick={save} busyLabel="Speichern…">Speichern</AsyncButton>
         </div>
       </div>
     </Modal>
@@ -370,17 +432,15 @@ function PlanMetaEditor({ plan, onClose, onSaved }: { plan: Plan; onClose: () =>
   const [name, setName] = useState(plan.name)
   const [prog, setProg] = useState(plan.progression_note ?? '')
   const [med, setMed] = useState(plan.medical_note ?? '')
-  const [deload, setDeload] = useState(plan.deload_week)
   return (
-    <Modal open onClose={onClose} title="Plan bearbeiten">
+    <Modal open onClose={onClose} title="Plan-Angaben">
       <div className="space-y-3">
-        <div><label className="label">Name</label><input className="input" value={name} onChange={e => setName(e.target.value)} /></div>
-        <div><label className="label">Progressions-Hinweis</label><textarea className="input min-h-[70px]" value={prog} onChange={e => setProg(e.target.value)} /></div>
-        <div><label className="label">Medizinischer Hinweis</label><textarea className="input min-h-[90px]" value={med} onChange={e => setMed(e.target.value)} /></div>
-        <div><label className="label">Deload-Woche</label><input className="input" type="number" value={deload} onChange={e => setDeload(+e.target.value)} /></div>
-        <button className="btn-primary w-full" onClick={async () => {
-          await updatePlan(plan.id, { name, progression_note: prog, medical_note: med, deload_week: deload }); onSaved()
-        }}>Speichern</button>
+        <div><label className="label" htmlFor="pm-name">Name</label><input id="pm-name" className="input" value={name} onChange={e => setName(e.target.value)} /></div>
+        <div><label className="label" htmlFor="pm-prog">Hinweis zur Progression</label><textarea id="pm-prog" className="input min-h-[70px]" value={prog} onChange={e => setProg(e.target.value)} /></div>
+        <div><label className="label" htmlFor="pm-med">Gesundheitlicher Hinweis</label><textarea id="pm-med" className="input min-h-[80px]" value={med} onChange={e => setMed(e.target.value)} /></div>
+        <AsyncButton className="btn-primary w-full" disabled={!name.trim()} busyLabel="Speichern…" onClick={async () => {
+          await updatePlan(plan.id, { name: name.trim(), progression_note: prog.trim() || null, medical_note: med.trim() || null }); onSaved()
+        }}>Speichern</AsyncButton>
       </div>
     </Modal>
   )
@@ -390,19 +450,24 @@ function DayEditor({ day, onClose, onSaved }: { day: PlanDay; onClose: () => voi
   const [f, setF] = useState(day)
   const isNew = !day.id
   return (
-    <Modal open onClose={onClose} title={isNew ? 'Tag hinzufügen' : 'Tag bearbeiten'}>
+    <Modal open onClose={onClose} title={isNew ? 'Trainingstag hinzufügen' : 'Trainingstag bearbeiten'}>
       <div className="space-y-3">
-        <div><label className="label">Wochentag</label>
-          <select className="input" value={f.weekday} onChange={e => setF({ ...f, weekday: e.target.value })}>
-            {['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => <option key={w}>{w}</option>)}
-          </select></div>
-        <div><label className="label">Titel</label><input className="input" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} /></div>
-        <div><label className="label">Anstrengung</label><input className="input" value={f.effort ?? ''} onChange={e => setF({ ...f, effort: e.target.value })} placeholder="🟡 Mittel" /></div>
-        <button className="btn-primary w-full" onClick={async () => {
-          if (isNew) await addDay({ plan_id: f.plan_id, weekday: f.weekday, title: f.title, effort: f.effort, sort_order: f.sort_order })
-          else await updateDay(f.id, { weekday: f.weekday, title: f.title, effort: f.effort })
+        <div>
+          <span className="label">Wochentag</span>
+          <div className="grid grid-cols-7 gap-1">
+            {['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => (
+              <button key={w} type="button" onClick={() => setF({ ...f, weekday: w })} aria-pressed={f.weekday === w}
+                className={cls('min-h-[44px] rounded-xl text-sm font-semibold', f.weekday === w ? 'bg-primary text-on-primary' : 'bg-white/[0.07] text-white/80')}>{w}</button>
+            ))}
+          </div>
+        </div>
+        <div><label className="label" htmlFor="d-title">Titel</label><input id="d-title" className="input" value={f.title} autoFocus={isNew} placeholder="z. B. Oberkörper" onChange={e => setF({ ...f, title: e.target.value })} /></div>
+        <div><label className="label" htmlFor="d-effort">Belastung (optional)</label><input id="d-effort" className="input" value={f.effort ?? ''} onChange={e => setF({ ...f, effort: e.target.value })} placeholder="z. B. schwer" /></div>
+        <AsyncButton className="btn-primary w-full" disabled={!f.title.trim()} busyLabel="Speichern…" onClick={async () => {
+          if (isNew) await addDay({ plan_id: f.plan_id, weekday: f.weekday, title: f.title.trim(), effort: f.effort?.trim() || null, sort_order: f.sort_order })
+          else await updateDay(f.id, { weekday: f.weekday, title: f.title.trim(), effort: f.effort?.trim() || null })
           onSaved()
-        }}>Speichern</button>
+        }}>Speichern</AsyncButton>
       </div>
     </Modal>
   )

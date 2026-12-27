@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../lib/auth'
 import { getSettings, getCardioSessions } from '../lib/db'
-import { CardioSession, CARDIO_MACHINES, cardioMachineInfo } from '../lib/types'
+import { CardioSession, CARDIO_MACHINES } from '../lib/types'
 import { bluetoothSupported, connectHeartRate, HrConnection } from '../lib/hr'
 import { beep, successSound } from '../lib/sound'
 import { vibrate, cls } from '../lib/utils'
@@ -12,6 +12,9 @@ import {
   addSample, liveStats, zonePresets, saveLive, loadLive, clearLive, ALERT_REPEAT_MS
 } from '../lib/liveSession'
 import CardioForm from '../components/CardioForm'
+import { Icon, machineIcon } from '../components/icons'
+import { IconButton, confirmDialog } from '../components/ui'
+import { C } from '../lib/theme'
 
 // Ausdauer-Tracker: Gerät wählen → Training läuft (mit oder ohne Puls-Sensor,
 // z. B. Coospo HW6) → Pause/Weiter → Zusammenfassung → als Einheit speichern.
@@ -20,9 +23,9 @@ import CardioForm from '../components/CardioForm'
 // Web Bluetooth erlaubt das Verbinden ausschließlich per Nutzergeste).
 
 const STATUS_UI: Record<ZoneStatus, { color: string; label: string }> = {
-  below: { color: '#3b82f6', label: 'unter der Zone – Tempo rauf' },
-  in: { color: '#22c55e', label: 'in der Zone 👌' },
-  above: { color: '#ef4444', label: 'über der Zone – rausnehmen' }
+  below: { color: C.accent, label: 'unter der Zone – Tempo rauf' },
+  in: { color: C.success, label: 'in der Zone' },
+  above: { color: C.danger, label: 'über der Zone – rausnehmen' }
 }
 
 function belowSound() { beep(330, 0.15, 'sine', 0.25); setTimeout(() => beep(262, 0.2, 'sine', 0.25), 170) }
@@ -240,6 +243,9 @@ export default function LiveTracker() {
     clearLive()
     nav('/ausdauer')
   }
+  async function askDiscard() {
+    if (await confirmDialog({ title: 'Training verwerfen?', body: 'Zeit und Pulsdaten dieser Einheit gehen verloren.', confirm: 'Verwerfen', danger: true })) discard()
+  }
 
   function openSaveForm() {
     const s = sessionRef.current
@@ -266,11 +272,11 @@ export default function LiveTracker() {
       {/* Kopfzeile */}
       <div className="flex items-center justify-between py-3">
         <div className="min-w-0">
-          <p className="font-bold truncate">
-            {phase === 'setup' ? '🏃 Neues Ausdauer-Training'
-              : `${cardioMachineInfo(session!.machine)?.icon ?? '🏃'} ${session!.machine || 'Training'}`}
+          <p className="font-bold font-display truncate flex items-center gap-2">
+            <Icon name={phase === 'setup' ? 'run' : machineIcon(session!.machine)} size={20} className="text-primary" />
+            {phase === 'setup' ? 'Neues Ausdauer-Training' : session!.machine || 'Training'}
           </p>
-          <p className="text-xs text-white/45">
+          <p className="text-xs text-white/60">
             {phase === 'setup' ? 'Gerät wählen und starten'
               : conn === 'connected' ? `Sensor: ${deviceName}`
               : conn === 'connecting' ? 'Verbinde Sensor…'
@@ -278,16 +284,13 @@ export default function LiveTracker() {
               : 'Ohne Puls-Sensor'}
           </p>
         </div>
-        <div className="flex gap-2 shrink-0">
+        <div className="flex gap-1 shrink-0">
           {session && (
-            <button className="btn-ghost !px-3" onClick={() => setSoundOn(s => !s)} title="Ton an/aus">
-              {soundOn ? '🔊' : '🔇'}
-            </button>
+            <IconButton icon={soundOn ? 'sound' : 'mute'} label={soundOn ? 'Ton ausschalten' : 'Ton einschalten'} onClick={() => setSoundOn(s => !s)} />
           )}
-          <button className="btn-ghost !px-3" onClick={() => {
-            if (!session) { nav('/ausdauer'); return }
-            if (confirm('Training abbrechen und verwerfen?')) discard()
-          }}>✕</button>
+          {/* Zurück zur App – ein laufendes Training läuft im Hintergrund weiter */}
+          <IconButton icon={session && phase !== 'done' ? 'down' : 'x'}
+            label={session && phase !== 'done' ? 'Minimieren (Training läuft weiter)' : 'Schließen'} onClick={() => nav('/ausdauer')} />
         </div>
       </div>
 
@@ -298,26 +301,25 @@ export default function LiveTracker() {
             <p className="font-bold text-sm">1 · Welches Gerät?</p>
             <div className="flex flex-wrap gap-1.5">
               {knownMachines.map(name => {
-                const p = cardioMachineInfo(name)
                 const active = machine.trim().toLowerCase() === name.toLowerCase()
                 return (
                   <button key={name} type="button"
                     onClick={() => setMachine(active ? '' : name)}
-                    className={cls('chip transition',
-                      active ? 'bg-primary/25 text-primary ring-1 ring-primary' : 'bg-white/10 text-white/60')}>
-                    {p?.icon ?? '🏷️'} {name}
+                    className={cls('inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-full text-sm font-medium transition',
+                      active ? 'bg-primary/20 text-primary ring-1 ring-primary' : 'bg-white/10 text-white/80')}>
+                    <Icon name={machineIcon(name)} size={16} /> {name}
                   </button>
                 )
               })}
             </div>
-            <input className="input" placeholder="oder eigenes Gerät, z. B. „Laufband Studio 2“"
+            <input className="input" placeholder="oder eigenes Gerät, z. B. „Laufband Studio 2“" aria-label="Eigenes Gerät"
               value={machine} onChange={e => setMachine(e.target.value)} />
           </div>
 
           <div className="card space-y-2">
             <p className="font-bold text-sm">2 · Zielzone (Puls)</p>
             <ZoneFields zone={zone} setZone={setZone} presets={presets} hfMax={hfMax} />
-            <p className="text-[11px] text-white/35">
+            <p className="text-[11px] text-white/55">
               Mit Sensor bekommst du Ton + Vibration, sobald du die Zone verlässt oder erreichst.
             </p>
           </div>
@@ -327,20 +329,20 @@ export default function LiveTracker() {
             {btSupported && (
               <button className="btn-primary w-full !py-3 text-base"
                 disabled={!machine.trim() || conn === 'connecting'} onClick={startWithSensor}>
-                {conn === 'connecting' ? 'Verbinde…' : '🫀 Mit Puls-Sensor starten (HW6)'}
+                {conn === 'connecting' ? 'Verbinde…' : <><Icon name="heart" size={20} /> Mit Puls-Sensor starten</>}
               </button>
             )}
             <button className={cls('w-full !py-3 text-base', btSupported ? 'btn-ghost' : 'btn-primary')}
               disabled={!machine.trim()} onClick={startTraining}>
-              ▶️ {btSupported ? 'Ohne Sensor starten' : 'Training starten'}
+              <Icon name="play" size={18} /> {btSupported ? 'Ohne Sensor starten' : 'Training starten'}
             </button>
-            {!machine.trim() && <p className="text-[11px] text-white/35 text-center">Wähle zuerst ein Gerät.</p>}
+            {!machine.trim() && <p className="text-[11px] text-white/55 text-center">Wähle zuerst ein Gerät.</p>}
             {!btSupported && (
-              <p className="text-[11px] text-white/35">
+              <p className="text-[11px] text-white/55">
                 Puls-Sensor braucht Chrome auf Android bzw. Chrome/Edge am Desktop (iOS-Safari kann kein Web Bluetooth).
               </p>
             )}
-            {error && <p className="text-sm text-red-400">{error}</p>}
+            {error && <p className="text-sm text-danger">{error}</p>}
           </div>
         </div>
       )}
@@ -353,32 +355,36 @@ export default function LiveTracker() {
             <button onClick={connectSensor}
               className={cls('card w-full text-center font-semibold',
                 conn === 'lost' || restored
-                  ? 'border-red-400/40 bg-red-400/10 text-red-300'
+                  ? 'border-danger/40 bg-danger/10 text-danger'
                   : 'border-accent/40 bg-accent/10 text-accent')}>
-              {conn === 'lost' ? '⚠️ Sensor-Verbindung verloren – neu verbinden'
-                : restored ? '🫀 Training läuft weiter – Sensor neu verbinden'
-                : '🫀 Puls-Sensor verbinden (optional)'}
+              <span className="inline-flex items-center gap-2"><Icon name={conn === 'lost' ? 'warn' : 'heart'} size={18} />
+                {conn === 'lost' ? 'Sensor-Verbindung verloren – neu verbinden'
+                  : restored ? 'Training läuft weiter – Sensor neu verbinden'
+                  : 'Puls-Sensor verbinden (optional)'}</span>
             </button>
           )}
-          {error && <p className="text-sm text-red-400 text-center">{error}</p>}
+          {error && <p className="text-sm text-danger text-center">{error}</p>}
 
           {/* Stoppuhr */}
           <div className={cls('text-center py-5 rounded-3xl border transition-colors',
-            phase === 'paused' ? 'border-amber-400/40 bg-amber-400/10' : 'border-white/10 bg-white/5')}>
-            <p className="text-6xl font-extrabold tabular-nums leading-none">{fmtClock(stats.durationSec)}</p>
-            <p className="text-xs text-white/50 mt-2">
-              {phase === 'paused' ? '⏸ Pause – Uhr angehalten' : `gestartet ${new Date(session.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr`}
+            phase === 'paused' ? 'border-accent/40 bg-accent/10' : 'border-white/10 bg-white/5')}>
+            <p className="num text-6xl leading-none">{fmtClock(stats.durationSec)}</p>
+            <p className="text-xs text-white/60 mt-2">
+              {phase === 'paused' ? 'Pause – Uhr angehalten' : `gestartet ${new Date(session.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr`}
             </p>
           </div>
 
           {/* Live-Puls */}
           {conn === 'connected' && (
             <div className="text-center py-5 rounded-3xl transition-colors duration-500"
-              style={{ background: ui ? `${ui.color}1a` : 'rgba(255,255,255,.04)', border: `1px solid ${ui ? `${ui.color}55` : 'rgba(255,255,255,.08)'}` }}>
-              <p className="text-[72px] leading-none font-extrabold tabular-nums" style={{ color: ui?.color ?? '#fff' }}>
+              style={{
+                background: ui ? `color-mix(in srgb, ${ui.color} 12%, transparent)` : C.ink(0.04),
+                border: `1px solid ${ui ? `color-mix(in srgb, ${ui.color} 40%, transparent)` : C.ink(0.08)}`
+              }}>
+              <p className="num text-[72px] leading-none" style={{ color: ui?.color ?? C.ink() }}>
                 {bpm ?? '–'}
               </p>
-              <p className="text-sm text-white/60 mt-1">bpm</p>
+              <p className="text-sm text-white/70 mt-1">bpm</p>
               {ui && <p className="text-sm font-semibold mt-1" style={{ color: ui.color }}>{ui.label}</p>}
             </div>
           )}
@@ -401,11 +407,12 @@ export default function LiveTracker() {
 
           <div className="mt-auto grid grid-cols-2 gap-2 pb-2">
             <button className="btn-ghost !py-3 text-base" onClick={togglePause}>
-              {phase === 'paused' ? '▶️ Weiter' : '⏸ Pause'}
+              <Icon name={phase === 'paused' ? 'play' : 'pause'} size={18} /> {phase === 'paused' ? 'Weiter' : 'Pause'}
             </button>
             <button className="btn-primary !py-3 text-base" onClick={finishTraining}>
-              ⏹ Beenden
+              <Icon name="stop" size={18} /> Beenden
             </button>
+            <button className="col-span-2 min-h-[40px] text-sm text-white/60 underline underline-offset-4" onClick={askDiscard}>Training verwerfen</button>
           </div>
         </div>
       )}
@@ -414,10 +421,10 @@ export default function LiveTracker() {
       {phase === 'done' && session && stats && (
         <div className="flex-1 flex flex-col gap-4 pb-6">
           <div className="card text-center py-6 space-y-1">
-            <p className="text-4xl">🎉</p>
-            <p className="font-bold text-lg">{session.machine || 'Training'} beendet</p>
-            <p className="text-5xl font-extrabold tabular-nums py-2">{fmtClock(stats.durationSec)}</p>
-            <p className="text-xs text-white/45">
+            <div className="w-12 h-12 rounded-2xl bg-success/15 text-success grid place-items-center mx-auto"><Icon name="check" size={26} /></div>
+            <p className="font-bold font-display text-lg">{session.machine || 'Training'} beendet</p>
+            <p className="num text-5xl py-2">{fmtClock(stats.durationSec)}</p>
+            <p className="text-xs text-white/60">
               gestartet {new Date(session.startedAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} Uhr
             </p>
           </div>
@@ -435,16 +442,14 @@ export default function LiveTracker() {
 
           <div className="space-y-2 mt-auto pb-2">
             <button className="btn-primary w-full !py-3 text-base" onClick={openSaveForm}>
-              💾 Als Ausdauer-Einheit speichern
+              <Icon name="check" size={20} /> Als Ausdauer-Einheit speichern
             </button>
-            <p className="text-[11px] text-white/35 text-center">
-              Im nächsten Schritt kannst du Werte vom Gerätedisplay ergänzen – auch per 📷 Foto.
+            <p className="text-[11px] text-white/55 text-center">
+              Im nächsten Schritt kannst du Werte vom Gerätedisplay ergänzen – auch per Foto.
             </p>
             <div className="grid grid-cols-2 gap-2">
-              <button className="btn-ghost" onClick={continueTraining}>↩︎ Weiter trainieren</button>
-              <button className="btn-ghost text-red-300" onClick={() => { if (confirm('Training wirklich verwerfen?')) discard() }}>
-                Verwerfen
-              </button>
+              <button className="btn-ghost" onClick={continueTraining}><Icon name="undo" size={16} /> Weiter trainieren</button>
+              <button className="btn-ghost !text-danger" onClick={askDiscard}>Verwerfen</button>
             </div>
           </div>
         </div>
@@ -468,8 +473,8 @@ export default function LiveTracker() {
 function MiniStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="bg-white/5 rounded-xl py-2 px-1">
-      <p className="text-base font-extrabold leading-tight">{value}</p>
-      <p className="text-[10px] text-white/45">{label}</p>
+      <p className="num text-base leading-tight">{value}</p>
+      <p className="text-[10px] text-white/60">{label}</p>
     </div>
   )
 }
@@ -486,26 +491,26 @@ function ZoneFields({ zone, setZone, presets, hfMax }: {
         {presets.map(p => (
           <button key={p.label} type="button"
             onClick={() => setZone({ min: p.min, max: p.max })}
-            className={cls('chip transition',
+            className={cls('min-h-[40px] px-3 rounded-full text-sm font-medium transition',
               zone.min === p.min && zone.max === p.max
-                ? 'bg-primary/25 text-primary ring-1 ring-primary' : 'bg-white/10 text-white/60')}>
+                ? 'bg-primary/20 text-primary ring-1 ring-primary' : 'bg-white/10 text-white/80')}>
             {p.label} · {p.min}–{p.max}
           </button>
         ))}
       </div>
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <label className="text-[11px] text-white/45">von (bpm)</label>
-          <input className="input !py-2 text-center" type="number" inputMode="numeric" value={zone.min}
+          <label className="label" htmlFor="zone-min">von (bpm)</label>
+          <input id="zone-min" className="input text-center" type="number" inputMode="numeric" value={zone.min}
             onChange={e => setZone({ ...zone, min: Number(e.target.value) || 0 })} />
         </div>
         <div>
-          <label className="text-[11px] text-white/45">bis (bpm)</label>
-          <input className="input !py-2 text-center" type="number" inputMode="numeric" value={zone.max}
+          <label className="label" htmlFor="zone-max">bis (bpm)</label>
+          <input id="zone-max" className="input text-center" type="number" inputMode="numeric" value={zone.max}
             onChange={e => setZone({ ...zone, max: Number(e.target.value) || 0 })} />
         </div>
       </div>
-      {hfMax && <p className="text-[11px] text-white/40">HFmax ≈ {hfMax} (220 − Alter)</p>}
+      {hfMax && <p className="text-[11px] text-white/55">HFmax ≈ {hfMax} (220 − Alter)</p>}
     </div>
   )
 }
@@ -522,10 +527,10 @@ function Sparkline({ samples, zone }: { samples: { t: number; bpm: number }[]; z
   const points = recent.map((s, i) => `${x(i).toFixed(1)},${y(s.bpm).toFixed(1)}`).join(' ')
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-20 rounded-2xl bg-white/5" preserveAspectRatio="none">
-      <rect x={0} width={W} y={y(zone.max)} height={Math.max(0, y(zone.min) - y(zone.max))} fill="#22c55e22" />
-      <line x1={0} x2={W} y1={y(zone.max)} y2={y(zone.max)} stroke="#22c55e66" strokeDasharray="4 4" strokeWidth={1} />
-      <line x1={0} x2={W} y1={y(zone.min)} y2={y(zone.min)} stroke="#22c55e66" strokeDasharray="4 4" strokeWidth={1} />
-      <polyline points={points} fill="none" stroke="#ffffffcc" strokeWidth={2} />
+      <rect x={0} width={W} y={y(zone.max)} height={Math.max(0, y(zone.min) - y(zone.max))} fill={C.success} fillOpacity={0.14} />
+      <line x1={0} x2={W} y1={y(zone.max)} y2={y(zone.max)} stroke={C.success} strokeOpacity={0.5} strokeDasharray="4 4" strokeWidth={1} />
+      <line x1={0} x2={W} y1={y(zone.min)} y2={y(zone.min)} stroke={C.success} strokeOpacity={0.5} strokeDasharray="4 4" strokeWidth={1} />
+      <polyline points={points} fill="none" stroke={C.ink(0.85)} strokeWidth={2} />
     </svg>
   )
 }

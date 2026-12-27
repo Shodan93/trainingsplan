@@ -1,166 +1,233 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../lib/auth'
-import { supabase } from '../lib/supabase'
 import {
   getSettings, updateSettings, getStats, getBadges, getUserBadges,
   getGoals, upsertGoal, deleteGoal,
   getWeeklyTarget, setWeeklyTargetCount, ensureWeeklyTarget,
-  getSessions, updateSession,
+  getSessions, updateSession, updateProfile,
   getPartners, addPartnerByCode, removePartner
 } from '../lib/db'
+import { Settings, UserStats, Badge, UserBadge, Goal, WorkoutSession } from '../lib/types'
 import {
-  Settings, UserStats, Badge, UserBadge, Goal, WorkoutSession
-} from '../lib/types'
-import { Spinner, PageSkeleton, Modal, ProgressBar } from '../components/ui'
-import { BottomBar, SegmentRow } from '../components/Layout'
-import { fmtDate, levelProgress, isoWeekStart, cls, todayISO, MOODS, moodEmoji, parseNum } from '../lib/utils'
+  Spinner, PageSkeleton, Modal, ProgressBar, TopTabs, Switch, IconButton, AsyncButton, EmptyState,
+  confirmDialog, toast, toastError
+} from '../components/ui'
+import { Icon } from '../components/icons'
+import { fmtDate, fmtNum, levelProgress, isoWeekStart, cls, MOODS, moodEmoji, parseNum, numInput } from '../lib/utils'
 import { ensureNotifyPermission } from '../lib/notify'
+import { LOOKS, useLook } from '../lib/theme'
+import { C } from '../lib/theme'
 
 const AVATARS = ['💪', '🏋️', '🔥', '🦾', '🏃', '🧗', '⚡', '🦁', '🐺', '🌟']
-const TABS = ['Übersicht', 'Ziele', 'Tagebuch', 'Einstellungen'] as const
+const TABS = ['Einstellungen', 'Erfolge', 'Ziele', 'Tagebuch'] as const
 type Tab = typeof TABS[number]
 
 export default function Profile() {
   const { profile, signOut, refreshProfile, session, updatePassword } = useAuth()
-  const [tab, setTab] = useState<Tab>('Übersicht')
+  const nav = useNavigate()
+  const qc = useQueryClient()
+  const [tab, setTab] = useState<Tab>('Einstellungen')
   const [stats, setStats] = useState<UserStats | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [badges, setBadges] = useState<Badge[]>([])
   const [earned, setEarned] = useState<UserBadge[]>([])
   const [loading, setLoading] = useState(true)
   const [weekTarget, setWeekTarget] = useState(4)
+  const [avatarOpen, setAvatarOpen] = useState(false)
 
-  async function load() {
+  useEffect(() => {
     if (!profile) return
-    const ws = isoWeekStart()
-    await ensureWeeklyTarget(profile.id, ws)
-    const [st, se, b, ub, wt] = await Promise.all([
-      getStats(profile.id), getSettings(profile.id), getBadges(), getUserBadges(profile.id), getWeeklyTarget(profile.id, ws)
-    ])
-    setStats(st); setSettings(se); setBadges(b); setEarned(ub)
-    if (wt) setWeekTarget(wt.target_workouts)
-    setLoading(false)
-  }
-  useEffect(() => { load() }, [profile])
+    let alive = true
+    ;(async () => {
+      try {
+        const ws = isoWeekStart()
+        await ensureWeeklyTarget(profile.id, ws)
+        const [st, se, b, ub, wt] = await Promise.all([
+          getStats(profile.id), getSettings(profile.id), getBadges(), getUserBadges(profile.id), getWeeklyTarget(profile.id, ws)
+        ])
+        if (!alive) return
+        setStats(st); setSettings(se); setBadges(b); setEarned(ub)
+        if (wt) setWeekTarget(wt.target_workouts)
+      } catch (e) { toastError(e) }
+      if (alive) setLoading(false)
+    })()
+    return () => { alive = false }
+  }, [profile])
 
   if (loading || !profile) return <PageSkeleton rows={4} />
   const earnedSet = new Set(earned.map(e => e.badge_code))
   const lp = stats ? levelProgress(stats.xp, stats.level) : { pct: 0, next: 0 }
+  const invalidate = () => qc.invalidateQueries()
 
   return (
     <div className="space-y-4 py-2">
-      <div className="flex items-center justify-between pt-2">
-        <h1 className="text-2xl font-bold">Profil</h1>
-        <button className="btn-ghost text-sm" onClick={signOut}>Abmelden</button>
+      <div className="flex items-center gap-1 pt-2">
+        <IconButton icon="left" label="Zurück" onClick={() => (window.history.length > 1 ? nav(-1) : nav('/'))} className="-ml-2" />
+        <h1 className="text-2xl font-bold font-display">Profil</h1>
       </div>
 
-      {/* identity */}
       <div className="card flex items-center gap-4">
-        <button className="text-4xl" onClick={async () => {
-          const i = (AVATARS.indexOf(profile.avatar_emoji) + 1) % AVATARS.length
-          await supabase.from('profiles').update({ avatar_emoji: AVATARS[i] }).eq('id', profile.id)
-          refreshProfile()
-        }}>{profile.avatar_emoji}</button>
-        <div className="flex-1">
-          <p className="text-lg font-bold">{profile.display_name}</p>
-          <p className="text-xs text-white/50">Streak {stats?.current_streak} · {stats?.total_workouts} Workouts</p>
+        <button className="w-14 h-14 rounded-full bg-surface2 grid place-items-center text-3xl shrink-0 active:scale-90 transition"
+          onClick={() => setAvatarOpen(true)} aria-label="Avatar ändern">{profile.avatar_emoji}</button>
+        <div className="flex-1 min-w-0">
+          <p className="text-lg font-bold font-display truncate">{profile.display_name}</p>
+          <p className="text-xs text-white/60">Level {stats?.level ?? 1} · Serie {stats?.current_streak ?? 0} Tage · {stats?.total_workouts ?? 0} Trainings</p>
         </div>
       </div>
 
-      {/* Desktop-Tabs – mobil unten in der Daumen-Zone */}
-      <div className="hidden md:flex gap-1">
-        {TABS.map(t => (
-          <button key={t} onClick={() => setTab(t)}
-            className={cls('btn shrink-0 !py-1.5 text-sm', tab === t ? 'btn-primary' : 'btn-ghost')}>{t}</button>
-        ))}
-      </div>
+      <TopTabs items={TABS} value={tab} onChange={setTab} />
 
-      {tab === 'Übersicht' && (
-        <details className="card">
-          <summary className="cursor-pointer select-none flex items-center justify-between">
-            <span className="font-semibold text-sm">Erfolge & Level</span>
-            <span className="text-xs text-white/45">Level {stats?.level} · {earnedSet.size}/{badges.length} Abzeichen</span>
-          </summary>
-          <div className="mt-3">
-            <ProgressBar pct={lp.pct} color="#0ea5e9" className="mb-3" />
-            <div className="grid grid-cols-3 gap-2">
-              {badges.map(b => {
-                const has = earnedSet.has(b.code)
-                return (
-                  <div key={b.code} className={cls('rounded-xl p-2.5 text-center border', has ? 'bg-primary/10 border-primary/25' : 'bg-surface2 border-white/5 opacity-40')}>
-                    <div className="text-2xl mb-1">{has ? b.icon : '·'}</div>
-                    <p className="text-xs font-medium leading-tight">{b.name}</p>
-                  </div>
-                )
-              })}
-            </div>
+      {tab === 'Erfolge' && (
+        <div className="card">
+          <div className="flex items-baseline justify-between mb-2">
+            <p className="font-bold text-sm">Level {stats?.level ?? 1}</p>
+            <p className="text-xs text-white/60 tabular-nums">{stats?.xp ?? 0} / {lp.next} XP</p>
           </div>
-        </details>
+          <ProgressBar pct={lp.pct} className="mb-4" />
+          <p className="eyebrow mb-2">Abzeichen · {earnedSet.size} von {badges.length}</p>
+          <div className="grid grid-cols-3 gap-2">
+            {badges.map(b => {
+              const has = earnedSet.has(b.code)
+              return (
+                <div key={b.code} className={cls('rounded-xl p-2.5 text-center border', has ? 'bg-primary/10 border-primary/30' : 'bg-white/[0.04] border-transparent')}>
+                  <div className={cls('text-2xl mb-1 h-8 grid place-items-center', !has && 'text-white/60')}>{has ? b.icon : <Icon name="lock" size={18} />}</div>
+                  <p className={cls('text-xs font-medium leading-tight', !has && 'text-white/60')}>{b.name}</p>
+                </div>
+              )
+            })}
+          </div>
+        </div>
       )}
 
       {tab === 'Ziele' && <GoalsTab uid={profile.id} />}
       {tab === 'Tagebuch' && <DiaryTab uid={profile.id} />}
       {tab === 'Einstellungen' && settings && (
-        <>
-        <AccountCard email={session?.user?.email ?? ''} onPassword={updatePassword} />
-        <PartnersCard uid={profile.id} myCode={profile.friend_code} />
-        <SettingsTab uid={profile.id} settings={settings} weekTarget={weekTarget}
-          onWeek={async (n) => { await setWeeklyTargetCount(profile.id, isoWeekStart(), n); setWeekTarget(n) }}
-          onChange={(s) => setSettings(s)} displayName={profile.display_name}
-          onName={async (name) => { await supabase.from('profiles').update({ display_name: name }).eq('id', profile.id); refreshProfile() }} />
-        </>
+        <div className="space-y-3">
+          <LookCard />
+          <SettingsCards uid={profile.id} settings={settings} weekTarget={weekTarget}
+            onWeek={async (n) => { await setWeeklyTargetCount(profile.id, isoWeekStart(), n); setWeekTarget(n); invalidate() }}
+            onChange={(s) => { setSettings(s); invalidate() }} displayName={profile.display_name}
+            onName={async (name) => { await updateProfile(profile.id, { display_name: name }); await refreshProfile(); toast('Name geändert') }} />
+          <PartnersCard uid={profile.id} myCode={profile.friend_code} />
+          <AccountCard email={session?.user?.email ?? ''} onPassword={updatePassword} />
+          <button className="w-full min-h-[48px] rounded-2xl border border-white/10 text-sm font-semibold text-white/80 flex items-center justify-center gap-2"
+            onClick={async () => {
+              if (await confirmDialog({ title: 'Abmelden?', body: 'Du brauchst danach wieder E-Mail und Passwort.', confirm: 'Abmelden' })) signOut()
+            }}>
+            <Icon name="logout" size={18} /> Abmelden
+          </button>
+        </div>
       )}
 
-      {/* Daumen-Zone: Tabs unten über der Navigation */}
-      <BottomBar>
-        <SegmentRow>
-          {TABS.map(t => (
-            <button key={t} onClick={() => setTab(t)}
-              className={cls('btn flex-1 !py-2 !px-0.5 text-[13px]', tab === t ? 'btn-primary' : 'btn-ghost')}>{t}</button>
-          ))}
-        </SegmentRow>
-      </BottomBar>
+      {avatarOpen && (
+        <Modal open onClose={() => setAvatarOpen(false)} title="Avatar wählen">
+          <div className="grid grid-cols-5 gap-2">
+            {AVATARS.map(a => (
+              <button key={a} aria-pressed={profile.avatar_emoji === a}
+                className={cls('aspect-square rounded-2xl text-3xl grid place-items-center active:scale-90 transition', profile.avatar_emoji === a ? 'bg-primary/20 ring-2 ring-primary' : 'bg-white/[0.06]')}
+                onClick={async () => {
+                  try { await updateProfile(profile.id, { avatar_emoji: a }); await refreshProfile(); setAvatarOpen(false) } catch (e) { toastError(e) }
+                }}>{a}</button>
+            ))}
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
+
+// Farbwelt wählen – gilt für dieses Gerät
+function LookCard() {
+  const [look, setLook] = useLook()
+  return (
+    <div className="card space-y-3">
+      <p className="font-bold text-sm">Darstellung</p>
+      <div className="grid grid-cols-2 gap-2">
+        {LOOKS.map(l => (
+          <button key={l.id} onClick={() => setLook(l.id)} aria-pressed={look === l.id}
+            className={cls('rounded-2xl p-2.5 text-left border-2 transition active:scale-[0.98]', look === l.id ? 'border-primary' : 'border-white/10')}>
+            <span className="flex h-10 rounded-lg overflow-hidden border border-black/10" aria-hidden="true">
+              <span className="flex-1" style={{ background: l.bg }} />
+              <span className="flex-1" style={{ background: l.surface }} />
+              <span className="flex-1" style={{ background: l.primary }} />
+            </span>
+            <span className="block text-sm font-semibold mt-2 leading-tight">{l.name}</span>
+            <span className="block text-[11px] text-white/60">{l.hint}</span>
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
 
 function GoalsTab({ uid }: { uid: string }) {
   const [goals, setGoals] = useState<Goal[]>([])
-  const [open, setOpen] = useState(false)
-  const [f, setF] = useState<Partial<Goal>>({ title: '', unit: 'kg' })
-  const load = () => getGoals(uid).then(setGoals)
-  useEffect(() => { load() }, [uid])
+  const [loading, setLoading] = useState(true)
+  const [edit, setEdit] = useState<Partial<Goal> | null>(null)
+  const load = () => getGoals(uid).then(g => { setGoals(g); setLoading(false) }).catch(toastError)
+  useEffect(() => { load() }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (loading) return <Spinner />
   return (
     <div className="space-y-2">
-      {goals.map(g => (
-        <div key={g.id} className="card flex items-center justify-between">
-          <div className="flex-1">
-            <p className="font-semibold flex items-center gap-2">{g.achieved && '✅'} {g.title}</p>
-            <p className="text-xs text-white/50">
-              {g.current_value ?? '?'}{g.unit} / {g.target_value}{g.unit}
-            </p>
-            {g.target_value != null && g.current_value != null &&
-              <ProgressBar className="mt-1.5" pct={(g.current_value / g.target_value) * 100} color="#22c55e" />}
+      {!goals.length && <EmptyState icon="target" title="Noch keine Ziele" hint="Zum Beispiel „Bankdrücken 100 kg“ oder „Klimmzüge 10 am Stück“." />}
+      {goals.map(g => {
+        const pct = g.target_value != null && g.current_value != null && g.target_value !== 0
+          ? (g.current_value / g.target_value) * 100 : null
+        return (
+          <div key={g.id} className="card flex items-center gap-2">
+            <button className="flex-1 min-w-0 text-left" onClick={() => setEdit(g)}>
+              <p className={cls('font-semibold flex items-center gap-2', g.achieved && 'text-success')}>
+                {g.achieved && <Icon name="check" size={18} />}<span className="truncate">{g.title}</span>
+              </p>
+              {(g.current_value != null || g.target_value != null) && (
+                <p className="text-xs text-white/60 tabular-nums">
+                  {g.current_value != null ? fmtNum(g.current_value, g.current_value % 1 ? 1 : 0) : '–'} von {g.target_value != null ? fmtNum(g.target_value, g.target_value % 1 ? 1 : 0) : '–'} {g.unit}
+                </p>
+              )}
+              {pct != null && !g.achieved && <ProgressBar className="mt-2 !h-1.5" pct={pct} color={C.success} />}
+            </button>
+            <IconButton icon={g.achieved ? 'undo' : 'check'} label={g.achieved ? 'Wieder öffnen' : 'Als erreicht markieren'} tone={g.achieved ? undefined : 'primary'}
+              onClick={async () => { try { await upsertGoal({ ...g, achieved: !g.achieved }); load() } catch (e) { toastError(e) } }} />
           </div>
-          <div className="flex flex-col gap-1 ml-2">
-            <button className="btn-ghost !px-2 !py-1 text-xs" onClick={async () => { await upsertGoal({ ...g, achieved: !g.achieved }); load() }}>{g.achieved ? '↩︎' : '✓'}</button>
-            <button className="btn-ghost !px-2 !py-1 text-xs" onClick={async () => { await deleteGoal(g.id); load() }}>🗑️</button>
-          </div>
-        </div>
-      ))}
-      <button className="btn-ghost w-full" onClick={() => { setF({ title: '', unit: 'kg' }); setOpen(true) }}>+ Ziel hinzufügen</button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Neues Ziel">
-        <div className="space-y-3">
-          <div><label className="label">Titel</label><input className="input" value={f.title ?? ''} onChange={e => setF({ ...f, title: e.target.value })} placeholder="z. B. Bench 110 kg" /></div>
-          <div className="grid grid-cols-3 gap-2">
-            <div><label className="label">Aktuell</label><input className="input" type="number" onChange={e => setF({ ...f, current_value: +e.target.value })} /></div>
-            <div><label className="label">Ziel</label><input className="input" type="number" onChange={e => setF({ ...f, target_value: +e.target.value })} /></div>
-            <div><label className="label">Einheit</label><input className="input" value={f.unit ?? ''} onChange={e => setF({ ...f, unit: e.target.value })} /></div>
-          </div>
-          <button className="btn-primary w-full" onClick={async () => { await upsertGoal({ ...f, user_id: uid }); setOpen(false); load() }}>Speichern</button>
-        </div>
-      </Modal>
+        )
+      })}
+      <button className="btn-ghost w-full" onClick={() => setEdit({ title: '', unit: 'kg' })}><Icon name="plus" size={18} /> Ziel hinzufügen</button>
+      {edit && <GoalEditor uid={uid} goal={edit} onClose={() => setEdit(null)} onChanged={() => { setEdit(null); load() }} />}
     </div>
+  )
+}
+
+function GoalEditor({ uid, goal, onClose, onChanged }: { uid: string; goal: Partial<Goal>; onClose: () => void; onChanged: () => void }) {
+  const [title, setTitle] = useState(goal.title ?? '')
+  const [cur, setCur] = useState(numInput(goal.current_value))
+  const [target, setTarget] = useState(numInput(goal.target_value))
+  const [unit, setUnit] = useState(goal.unit ?? '')
+  const isNew = !goal.id
+  return (
+    <Modal open onClose={onClose} title={isNew ? 'Neues Ziel' : 'Ziel bearbeiten'}>
+      <div className="space-y-3">
+        <div><label className="label" htmlFor="g-title">Titel</label><input id="g-title" className="input" value={title} onChange={e => setTitle(e.target.value)} placeholder="z. B. Bankdrücken 100 kg" autoFocus={isNew} /></div>
+        <div className="grid grid-cols-3 gap-2">
+          <div><label className="label" htmlFor="g-cur">Aktuell</label><input id="g-cur" className="input" type="text" inputMode="decimal" value={cur} onChange={e => setCur(e.target.value)} /></div>
+          <div><label className="label" htmlFor="g-target">Ziel</label><input id="g-target" className="input" type="text" inputMode="decimal" value={target} onChange={e => setTarget(e.target.value)} /></div>
+          <div><label className="label" htmlFor="g-unit">Einheit</label><input id="g-unit" className="input" value={unit} onChange={e => setUnit(e.target.value)} placeholder="kg" /></div>
+        </div>
+        <div className="flex gap-2">
+          {!isNew && (
+            <AsyncButton className="btn-ghost !text-danger" aria-label="Ziel löschen" onClick={async () => {
+              if (!await confirmDialog({ title: `„${goal.title}" löschen?`, confirm: 'Löschen', danger: true })) return
+              await deleteGoal(goal.id!); toast('Ziel gelöscht'); onChanged()
+            }}><Icon name="trash" size={18} /></AsyncButton>
+          )}
+          <AsyncButton className="btn-primary flex-1" disabled={!title.trim()} busyLabel="Speichern…" onClick={async () => {
+            await upsertGoal({ ...(goal.id ? { id: goal.id } : {}), user_id: uid, title: title.trim(), current_value: parseNum(cur), target_value: parseNum(target), unit: unit.trim() || null, achieved: goal.achieved ?? false })
+            onChanged()
+          }}>Speichern</AsyncButton>
+        </div>
+      </div>
+    </Modal>
   )
 }
 
@@ -168,49 +235,47 @@ function MoodPicker({ value, onChange }: { value: number | null; onChange: (v: n
   return (
     <div className="flex justify-between gap-1">
       {MOODS.map(m => (
-        <button key={m.v} onClick={() => onChange(value === m.v ? null : m.v)}
-          className={cls('flex-1 flex flex-col items-center gap-0.5 py-2 rounded-xl transition active:scale-90',
+        <button key={m.v} onClick={() => onChange(value === m.v ? null : m.v)} aria-pressed={value === m.v} aria-label={m.l}
+          className={cls('flex-1 flex flex-col items-center gap-0.5 py-2 min-h-[56px] rounded-xl transition active:scale-90',
             value === m.v ? 'bg-primary/20 ring-2 ring-primary' : 'bg-white/5')}>
           <span className="text-2xl">{m.e}</span>
-          <span className="text-[10px] text-white/50">{m.l}</span>
+          <span className="text-[10px] text-white/60">{m.l}</span>
         </button>
       ))}
     </div>
   )
 }
 
+// Tagebuch = Bewertung und Notiz deiner Trainings
 function DiaryTab({ uid }: { uid: string }) {
   const [sessions, setSessions] = useState<WorkoutSession[]>([])
   const [editS, setEditS] = useState<WorkoutSession | null>(null)
   const [loading, setLoading] = useState(true)
 
   async function load() {
-    const ss = await getSessions(uid, 300)
-    setSessions(ss.filter(s => (s.notes && s.notes.trim()) || s.mood))
+    try {
+      const ss = await getSessions(uid, 300)
+      setSessions(ss.filter(s => (s.notes && s.notes.trim()) || s.mood))
+    } catch (e) { toastError(e) }
     setLoading(false)
   }
-  useEffect(() => { load() }, [uid])
+  useEffect(() => { load() }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) return <Spinner />
 
   return (
-    <div className="space-y-3">
-      <p className="text-xs text-white/50 px-1">🔒 Privat. Jeder Eintrag gehört zu einem Training (Bewertung + Notiz). Notizen erfasst du beim Workout-Abschluss oder im Verlauf.</p>
+    <div className="space-y-2">
       {!sessions.length && (
-        <div className="card text-center text-white/50 py-8">
-          <div className="text-4xl mb-2">📔</div>
-          <p className="text-sm">Noch keine Trainings-Einträge. Bewerte dein nächstes Workout am Ende.</p>
-        </div>
+        <EmptyState icon="note" title="Noch keine Einträge" hint="Bewertung und Notiz gibst du am Ende eines Trainings ein – sie erscheinen dann hier." />
       )}
       {sessions.map(s => (
-        <button key={s.id} onClick={() => setEditS(s)} className="card w-full text-left active:scale-[0.99] flex gap-3 items-start">
+        <button key={s.id} onClick={() => setEditS(s)} className="card w-full text-left active:scale-[0.99] transition flex gap-3 items-start">
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-primary truncate">🏋️ {s.day_title}</span>
-              <span className="text-xs text-white/45 shrink-0">{fmtDate(s.completed_at ?? s.started_at)}</span>
+              <span className="text-sm font-semibold truncate">{s.day_title}</span>
+              <span className="text-xs text-white/60 shrink-0">{fmtDate(s.completed_at ?? s.started_at)}</span>
             </div>
             {s.notes && <p className="text-sm text-white/80 whitespace-pre-wrap leading-relaxed mt-1">{s.notes}</p>}
-            <p className="text-[10px] text-white/30 mt-1">tippen zum Bearbeiten</p>
           </div>
           {s.mood && <span className="text-2xl leading-none shrink-0">{moodEmoji(s.mood)}</span>}
         </button>
@@ -224,170 +289,185 @@ function TrainingEntryEditor({ session, onClose, onSaved }: { session: WorkoutSe
   const [notes, setNotes] = useState(session.notes ?? '')
   const [mood, setMood] = useState<number | null>(session.mood ?? null)
   return (
-    <Modal open onClose={onClose} title="Trainings-Eintrag">
+    <Modal open onClose={onClose} title="Eintrag bearbeiten">
       <div className="space-y-3">
-        <p className="text-xs text-white/45">🏋️ {session.day_title} · {fmtDate(session.completed_at ?? session.started_at)}</p>
-        <div><label className="label">Bewertung</label><MoodPicker value={mood} onChange={setMood} /></div>
-        <div><label className="label">Notiz / Kommentar</label>
-          <textarea className="input min-h-[80px]" value={notes} onChange={e => setNotes(e.target.value)} /></div>
-        <button className="btn-primary w-full" onClick={async () => { await updateSession(session.id, { notes: notes.trim() || null, mood }); onSaved() }}>Speichern</button>
-        <p className="text-[11px] text-white/35 text-center">Dieser Eintrag gehört zum Training – Änderungen erscheinen auch im Verlauf.</p>
+        <p className="text-xs text-white/60">{session.day_title} · {fmtDate(session.completed_at ?? session.started_at)}</p>
+        <div><span className="label">Bewertung</span><MoodPicker value={mood} onChange={setMood} /></div>
+        <div><label className="label" htmlFor="d-notes">Notiz</label>
+          <textarea id="d-notes" className="input min-h-[80px]" value={notes} onChange={e => setNotes(e.target.value)} /></div>
+        <AsyncButton className="btn-primary w-full" busyLabel="Speichern…" onClick={async () => { await updateSession(session.id, { notes: notes.trim() || null, mood }); onSaved() }}>Speichern</AsyncButton>
       </div>
     </Modal>
   )
 }
 
-function SettingsTab({ uid, settings, onChange, weekTarget, onWeek, displayName, onName }: {
+// Schieberegler, der erst beim Loslassen speichert (nicht bei jedem Pixel)
+function CommitSlider({ label, value, min, max, step, format, onCommit }: {
+  label: string; value: number; min: number; max: number; step: number; format: (v: number) => string; onCommit: (v: number) => void
+}) {
+  const [v, setV] = useState(value)
+  useEffect(() => { setV(value) }, [value])
+  const commit = () => { if (v !== value) onCommit(v) }
+  return (
+    <label className="block">
+      <span className="flex items-baseline justify-between mb-1"><span className="text-sm font-semibold">{label}</span><span className="text-sm tabular-nums text-white/80">{format(v)}</span></span>
+      <input type="range" min={min} max={max} step={step} className="w-full accent-primary h-10" value={v}
+        onChange={e => setV(+e.target.value)} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+    </label>
+  )
+}
+
+function SettingsCards({ uid, settings, onChange, weekTarget, onWeek, displayName, onName }: {
   uid: string; settings: Settings; onChange: (s: Settings) => void
-  weekTarget: number; onWeek: (n: number) => void
-  displayName: string; onName: (n: string) => void
+  weekTarget: number; onWeek: (n: number) => Promise<void>
+  displayName: string; onName: (n: string) => Promise<void>
 }) {
   const [name, setName] = useState(displayName)
-  const save = async (patch: Partial<Settings>) => { const s = { ...settings, ...patch }; onChange(s); await updateSettings(uid, patch) }
+  const save = async (patch: Partial<Settings>) => {
+    const before = settings
+    onChange({ ...settings, ...patch })
+    try { await updateSettings(uid, patch) } catch (e) { onChange(before); toastError(e) }
+  }
+  const year = new Date().getFullYear()
   return (
-    <div className="space-y-3">
-      <div className="card space-y-3">
-        <div>
-          <label className="label">Anzeigename</label>
-          <div className="flex gap-2">
-            <input className="input" value={name} onChange={e => setName(e.target.value)} />
-            <button className="btn-primary" onClick={() => onName(name)}>OK</button>
-          </div>
-        </div>
-        <div>
-          <label className="label">Standard-Pausenzeit: {settings.default_rest_seconds}s</label>
-          <input type="range" min={30} max={240} step={5} className="w-full accent-primary"
-            value={settings.default_rest_seconds} onChange={e => save({ default_rest_seconds: +e.target.value })} />
-        </div>
-        <div>
-          <label className="label">Wochenziel: {weekTarget} Workouts</label>
-          <input type="range" min={1} max={7} step={1} className="w-full accent-success"
-            value={weekTarget} onChange={e => onWeek(+e.target.value)} />
+    <>
+      <div className="card space-y-4">
+        <p className="font-bold text-sm">Training</p>
+        <CommitSlider label="Pause zwischen Sätzen" value={settings.default_rest_seconds} min={30} max={240} step={5}
+          format={v => `${v} s`} onCommit={v => save({ default_rest_seconds: v })} />
+        <CommitSlider label="Wochenziel" value={weekTarget} min={1} max={7} step={1}
+          format={v => `${v} Trainings`} onCommit={v => { onWeek(v).catch(toastError) }} />
+        <div className="space-y-1 pt-1">
+          <ToggleRow icon="sound" label="Ton bei Timer und Sätzen" on={settings.sound_enabled} set={v => save({ sound_enabled: v })} />
+          <ToggleRow icon="bolt" label="Vibration" on={settings.vibration_enabled} set={v => save({ vibration_enabled: v })} />
+          <ToggleRow icon="bell" label="Mitteilung, wenn die Pause vorbei ist" on={settings.notifications_enabled} set={async v => {
+            if (v && !await ensureNotifyPermission()) {
+              toast('Bitte Mitteilungen erlauben. Auf dem iPhone muss die App dafür auf dem Home-Bildschirm installiert sein.', { kind: 'error', ms: 7000 })
+              return
+            }
+            save({ notifications_enabled: v })
+          }} />
         </div>
       </div>
-      {/* Allgemeine persönliche Daten – Basis für Kalorienziel, BMI & Empfehlungen */}
+
+      {/* Persönliche Daten – einzige Stelle; Basis für Kalorienziel, BMI und Prognosen */}
       <div className="card space-y-3">
-        <p className="font-semibold text-sm">Persönliche Daten</p>
+        <p className="font-bold text-sm">Persönliche Daten</p>
+        <div>
+          <label className="label" htmlFor="p-name">Anzeigename</label>
+          <div className="flex gap-2">
+            <input id="p-name" className="input" value={name} onChange={e => setName(e.target.value)} />
+            <AsyncButton className="btn-ghost shrink-0" disabled={!name.trim() || name.trim() === displayName} onClick={() => onName(name.trim())}>Ändern</AsyncButton>
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-3">
-          <NumField label="Geburtsjahr" value={settings.birth_year} onSave={v => save({ birth_year: Math.round(v) })} />
-          <NumField label="Größe (cm)" value={settings.height_cm != null ? Number(settings.height_cm) : null} onSave={v => save({ height_cm: v })} />
+          <NumField label="Geburtsjahr" value={settings.birth_year} min={year - 100} max={year - 10} onSave={v => save({ birth_year: Math.round(v) })} />
+          <NumField label="Größe (cm)" value={settings.height_cm != null ? Number(settings.height_cm) : null} min={120} max={230} onSave={v => save({ height_cm: v })} />
         </div>
         <div>
-          <label className="label">Geschlecht</label>
+          <span className="label">Geschlecht (für die Kalorienformel)</span>
           <div className="flex gap-1.5">
             {[['m', 'Männlich'], ['f', 'Weiblich']].map(([v, l]) => (
-              <button key={v} onClick={() => save({ sex: v })}
-                className={cls('btn flex-1 !py-2 text-sm', settings.sex === v ? 'btn-primary' : 'btn-ghost')}>{l}</button>
+              <button key={v} onClick={() => save({ sex: v })} aria-pressed={settings.sex === v}
+                className={cls('flex-1 min-h-[44px] rounded-xl text-sm font-semibold', settings.sex === v ? 'bg-primary text-on-primary' : 'bg-white/[0.07]')}>{l}</button>
             ))}
           </div>
         </div>
-        <NumField label="Zielgewicht (kg)" value={settings.goal_weight != null ? Number(settings.goal_weight) : null} onSave={v => save({ goal_weight: v })} />
-        <p className="text-[11px] text-white/40">Wird für Kalorienziel, BMI und Prognosen in „Gewicht" & „Kalorien" verwendet.</p>
+        <p className="text-xs text-white/60">Zielgewicht und Kalorienziel stellst du unter „Essen“ → „Ziel“ ein.</p>
       </div>
-      <div className="card space-y-1">
-        <Toggle label="🔊 Ton (Timer & Sätze)" on={settings.sound_enabled} set={v => save({ sound_enabled: v })} />
-        <Toggle label="📳 Vibration" on={settings.vibration_enabled} set={v => save({ vibration_enabled: v })} />
-        <Toggle label="🔔 Benachrichtigung (Timer-Ende)" on={settings.notifications_enabled} set={async v => {
-          if (v) { const ok = await ensureNotifyPermission(); if (!ok) { alert('Bitte Benachrichtigungen im Browser/iOS erlauben. Auf dem iPhone muss die App über „Zum Home-Bildschirm" installiert sein.'); return } }
-          save({ notifications_enabled: v })
-        }} />
-      </div>
-      <div>
-        <label className="label px-1">Einheit</label>
-        <div className="flex gap-2">
-          {['kg', 'lbs'].map(u => (
-            <button key={u} onClick={() => save({ units: u })}
-              className={cls('btn flex-1', settings.units === u ? 'btn-primary' : 'btn-ghost')}>{u}</button>
-          ))}
-        </div>
-      </div>
-    </div>
+    </>
   )
 }
 
 function AccountCard({ email, onPassword }: { email: string; onPassword: (pw: string) => Promise<{ error: string | null }> }) {
   const [pw, setPw] = useState('')
-  const [msg, setMsg] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
   return (
-    <div className="card space-y-3 mb-3">
-      <p className="font-semibold text-sm">Account</p>
-      <p className="text-sm text-white/60">Angemeldet als <span className="text-white/90">{email}</span></p>
+    <div className="card space-y-3">
+      <p className="font-bold text-sm">Konto</p>
+      <p className="text-sm text-white/70">Angemeldet als <span className="text-white">{email}</span></p>
       <div>
-        <label className="label">Neues Passwort</label>
+        <label className="label" htmlFor="new-pw">Neues Passwort</label>
         <div className="flex gap-2">
-          <input className="input" type="password" autoComplete="new-password" value={pw}
-            onChange={e => { setPw(e.target.value); setMsg(null) }} placeholder="mind. 8 Zeichen" />
-          <button className="btn-primary shrink-0" disabled={busy || pw.length < 8} onClick={async () => {
-            setBusy(true)
+          <input id="new-pw" className="input" type="password" autoComplete="new-password" value={pw}
+            onChange={e => setPw(e.target.value)} placeholder="mindestens 8 Zeichen" />
+          <AsyncButton className="btn-ghost shrink-0" disabled={pw.length < 8} onClick={async () => {
             const { error } = await onPassword(pw)
-            setMsg(error ? `Fehler: ${error}` : '✓ Passwort geändert')
-            if (!error) setPw('')
-            setBusy(false)
-          }}>Ändern</button>
+            if (error) toast(`Passwort nicht geändert: ${error}`, { kind: 'error' })
+            else { toast('Passwort geändert'); setPw('') }
+          }}>Ändern</AsyncButton>
         </div>
-        {msg && <p className={cls('text-xs mt-1.5', msg.startsWith('✓') ? 'text-success' : 'text-danger')}>{msg}</p>}
       </div>
     </div>
   )
 }
 
 // Trainingspartner: verknüpfen per Freundes-Code – nur Partner sehen
-// gegenseitig Plan, Streak & Dashboard-Karte
+// gegenseitig Plan, Serie und die Karte auf „Heute"
 function PartnersCard({ uid, myCode }: { uid: string; myCode: string | null }) {
   const [partners, setPartners] = useState<{ id: string; display_name: string; avatar_emoji: string }[]>([])
   const [code, setCode] = useState('')
-  const [msg, setMsg] = useState<string | null>(null)
-  const load = () => getPartners(uid).then(setPartners)
+  const load = () => getPartners(uid).then(setPartners).catch(() => {})
   useEffect(() => { load() }, [uid]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="card space-y-3 mb-3">
-      <p className="font-semibold text-sm">Trainingspartner</p>
-      <p className="text-xs text-white/45">
-        Dein Freundes-Code: <button className="font-mono font-bold text-primary"
-          onClick={async () => { if (myCode) { await navigator.clipboard.writeText(myCode); setMsg('✓ Code kopiert') } }}>{myCode ?? '–'}</button>
-        {' '}· teile ihn, damit euch gegenseitig Plan & Streak angezeigt werden.
-      </p>
+    <div className="card space-y-3">
+      <p className="font-bold text-sm">Trainingspartner</p>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-sm text-white/70">Dein Code: <span className="font-mono font-bold text-white tracking-wider">{myCode ?? '–'}</span></p>
+        {myCode && (
+          <button className="btn-ghost btn-sm" onClick={async () => {
+            try { await navigator.clipboard.writeText(myCode); toast('Code kopiert') } catch { toast('Kopieren nicht möglich', { kind: 'error' }) }
+          }}><Icon name="copy" size={14} /> Kopieren</button>
+        )}
+      </div>
+      <p className="text-xs text-white/60">Wer deinen Code eingibt, sieht deinen Plan und deine Serie – und du seine.</p>
       {partners.map(p => (
-        <div key={p.id} className="flex items-center justify-between">
-          <span className="text-sm">{p.avatar_emoji} {p.display_name}</span>
-          <button className="text-white/30 text-sm" onClick={async () => {
-            if (confirm(`Verknüpfung mit ${p.display_name} lösen?`)) { await removePartner(uid, p.id); load() }
-          }}>✕</button>
+        <div key={p.id} className="flex items-center justify-between gap-2">
+          <span className="text-sm font-semibold">{p.avatar_emoji} {p.display_name}</span>
+          <IconButton icon="x" label={`Verknüpfung mit ${p.display_name} lösen`} onClick={async () => {
+            if (!await confirmDialog({ title: `Verknüpfung mit ${p.display_name} lösen?`, confirm: 'Lösen', danger: true })) return
+            try { await removePartner(uid, p.id); load() } catch (e) { toastError(e) }
+          }} />
         </div>
       ))}
       <div className="flex gap-2">
-        <input className="input !py-2 font-mono uppercase" value={code} placeholder="Code eingeben"
-          onChange={e => { setCode(e.target.value); setMsg(null) }} maxLength={6} />
-        <button className="btn-primary shrink-0" disabled={code.trim().length < 6} onClick={async () => {
-          try { const p = await addPartnerByCode(uid, code); setMsg(`✓ Mit ${p.display_name} verknüpft`); setCode(''); load() }
-          catch (e) { setMsg((e as Error).message) }
-        }}>Verknüpfen</button>
+        <label className="sr-only" htmlFor="partner-code">Code des Partners</label>
+        <input id="partner-code" className="input font-mono uppercase" value={code} placeholder="Code eingeben"
+          onChange={e => setCode(e.target.value)} maxLength={6} autoCapitalize="characters" />
+        <AsyncButton className="btn-ghost shrink-0" disabled={code.trim().length < 6} onClick={async () => {
+          try { const p = await addPartnerByCode(uid, code); toast(`Mit ${p.display_name} verknüpft`); setCode(''); load() }
+          catch (e) { toast((e as Error).message, { kind: 'error' }) }
+        }}>Verknüpfen</AsyncButton>
       </div>
-      {msg && <p className={cls('text-xs', msg.startsWith('✓') ? 'text-success' : 'text-danger')}>{msg}</p>}
     </div>
   )
 }
 
-function NumField({ label, value, onSave }: { label: string; value: number | null; onSave: (v: number) => void }) {
-  const [draft, setDraft] = useState(value != null ? String(value) : '')
+// Zahlenfeld: speichert beim Verlassen – nur geänderte Werte im plausiblen Bereich
+function NumField({ label, value, onSave, min, max }: { label: string; value: number | null; onSave: (v: number) => void; min: number; max: number }) {
+  const [draft, setDraft] = useState(numInput(value))
+  const [bad, setBad] = useState(false)
   return (
     <div>
-      <label className="label">{label}</label>
-      <input className="input" type="text" inputMode="decimal" value={draft} placeholder="–"
-        onChange={e => setDraft(e.target.value)}
-        onBlur={() => { const v = parseNum(draft); if (v != null) onSave(v) }} />
+      <label className="label">{label}
+        <input className={cls('input mt-1', bad && '!border-danger')} type="text" inputMode="decimal" value={draft} placeholder="–"
+          onChange={e => { setDraft(e.target.value); setBad(false) }}
+          onBlur={() => {
+            const v = parseNum(draft)
+            if (draft.trim() === '') { setDraft(numInput(value)); return }
+            if (v == null || v < min || v > max) { setBad(true); return }
+            if (v !== value) onSave(v)
+          }} />
+      </label>
+      {bad && <p className="text-xs text-danger mt-1" role="alert">Bitte {min}–{max} eingeben.</p>}
     </div>
   )
 }
 
-function Toggle({ label, on, set }: { label: string; on: boolean; set: (v: boolean) => void }) {
+function ToggleRow({ icon, label, on, set }: { icon: string; label: string; on: boolean; set: (v: boolean) => void }) {
   return (
-    <label className="flex items-center justify-between py-2 cursor-pointer">
-      <span className="text-sm">{label}</span>
-      <button onClick={() => set(!on)} className={cls('w-12 h-7 rounded-full transition relative', on ? 'bg-primary' : 'bg-white/15')}>
-        <span className={cls('absolute top-1 w-5 h-5 rounded-full bg-white transition-all', on ? 'left-6' : 'left-1')} />
-      </button>
-    </label>
+    <div className="flex items-center justify-between gap-3 min-h-[44px]">
+      <span className="text-sm flex items-center gap-2.5"><Icon name={icon} size={18} className="text-white/60" />{label}</span>
+      <Switch on={on} onChange={set} label={label} />
+    </div>
   )
 }

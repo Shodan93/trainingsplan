@@ -73,10 +73,10 @@ export default function BarcodeScanner({ onDetect, onClose }: { onDetect: (code:
           <div className="w-64 h-40 border-2 border-white/70 rounded-2xl" />
         </div>
         {error && (
-          <div className="absolute inset-x-4 bottom-8 card text-sm text-red-200 bg-danger/20 border-danger/30">{error}</div>
+          <div className="absolute inset-x-4 bottom-8 card text-sm text-danger bg-danger/20 border-danger/30">{error}</div>
         )}
       </div>
-      <p className="text-center text-xs text-white/50 p-4 pb-safe">EAN-Code des Produkts in den Rahmen halten</p>
+      <p className="text-center text-xs text-white/60 p-4 pb-safe">EAN-Code des Produkts in den Rahmen halten</p>
     </div>
   )
 }

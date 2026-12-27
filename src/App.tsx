@@ -7,7 +7,7 @@ import Layout from './components/Layout'
 import Onboarding from './components/Onboarding'
 import Login from './pages/Login'
 import ResetPassword from './pages/ResetPassword'
-import Dashboard from './pages/Dashboard'
+import Today from './pages/Today'
 import WorkoutPicker from './pages/Workout'
 import WorkoutRun from './pages/WorkoutRun'
 import History from './pages/History'
@@ -54,7 +54,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={session && !loading ? <Navigate to="/" replace /> : <Login />} />
       <Route path="/reset" element={<ResetPassword />} />
-      <Route path="/" element={<Protected><Dashboard /></Protected>} />
+      <Route path="/" element={<Protected><Today /></Protected>} />
       <Route path="/plan" element={<Protected>{lazyPage(<PlanPage />)}</Protected>} />
       <Route path="/workout" element={<Protected><WorkoutPicker /></Protected>} />
       <Route path="/workout/run/:sessionId" element={<Protected><WorkoutRun /></Protected>} />

@@ -56,11 +56,11 @@ export default function Onboarding({ settings }: { settings: Settings | null }) 
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-bg to-[#0e1530] px-5 py-10 flex justify-center overflow-y-auto">
+    <div className="min-h-screen px-5 py-10 flex justify-center overflow-y-auto">
       <div className="w-full max-w-md animate-slideup space-y-4 pb-10">
         <div className="text-center">
           <h1 className="text-2xl font-extrabold tracking-tight">Willkommen! 👋</h1>
-          <p className="text-sm text-white/50 mt-1">
+          <p className="text-sm text-white/60 mt-1">
             Kurz ein paar Angaben – daraus berechnen wir dein Kalorienziel, BMI und Empfehlungen.
           </p>
         </div>
@@ -101,7 +101,7 @@ export default function Onboarding({ settings }: { settings: Settings | null }) 
                 className={cls('btn !py-2 !px-1 text-[13px]', goal === g ? 'btn-primary' : 'btn-ghost')}>{GOAL_LABEL[g]}</button>
             ))}
           </div>
-          <p className="text-[11px] text-white/45">{GOAL_HINT[goal]}</p>
+          <p className="text-[11px] text-white/60">{GOAL_HINT[goal]}</p>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="label">Zielgewicht (kg)</label>
@@ -124,7 +124,7 @@ export default function Onboarding({ settings }: { settings: Settings | null }) 
         <button className="btn-primary w-full !py-3 text-base" disabled={busy} onClick={save}>
           {busy ? 'Speichern…' : 'Los geht’s 💪'}
         </button>
-        <p className="text-[11px] text-white/35 text-center">Alles später im Profil änderbar.</p>
+        <p className="text-[11px] text-white/55 text-center">Alles später im Profil änderbar.</p>
       </div>
     </div>
   )

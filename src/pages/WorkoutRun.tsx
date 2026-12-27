@@ -1,31 +1,37 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../lib/auth'
 import {
   saveSetLog, finalizeSession, deleteSession,
   getStats, getWeeklyTarget, tipOfTheDay, getBadges,
   setExerciseTargetWeight, updateSession, workoutBootstrap,
-  updateExercise, renameSessionExercise, deleteAllSetLogsForExercise
+  updateExercise, renameSessionExercise, deleteSetLogByNumber, lastSetTime, recomputeStats
 } from '../lib/db'
 import { PlanExercise, WorkoutSession, Settings, MUSCLE_HEX, Badge } from '../lib/types'
-import { Spinner, Modal, ProgressBar } from '../components/ui'
-import { cls, fmtWeight, isoWeekStart, vibrate, parseNum, MOODS, effortInfo } from '../lib/utils'
+import { Spinner, Modal, ProgressBar, IconButton, AsyncButton, confirmDialog, toast, toastError } from '../components/ui'
+import { Icon } from '../components/icons'
+import { cls, fmtWeight, fmtInt, isoWeekStart, vibrate, parseNum, numInput, MOODS, effortInfo } from '../lib/utils'
 import { timerDoneSound, successSound, beep } from '../lib/sound'
 import { evaluateBadges } from '../lib/gamification'
 import { confetti } from '../lib/confetti'
 import { notify, ensureNotifyPermission } from '../lib/notify'
+import { isStale, saneDuration } from '../lib/session'
+import { useOutboxCount } from '../lib/sync'
+import { C } from '../lib/theme'
 
 type Row = { weight: number | null; reps: number | null; completed: boolean; failure: boolean; lastWeight: number | null; lastReps: number | null }
 type Sug = { action: string; message: string }
 
 export default function WorkoutRun() {
   const { sessionId } = useParams()
+  const [params] = useSearchParams()
   const { profile } = useAuth()
   const nav = useNavigate()
   const qc = useQueryClient()
+  const pending = useOutboxCount()
   function invalidateAll() {
-    ;['dashboard', 'stats', 'history', 'workout-picker'].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
+    ;['today', 'stats', 'history', 'workout-picker', 'open-session'].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
   }
 
   const [session, setSession] = useState<WorkoutSession | null>(null)
@@ -38,17 +44,17 @@ export default function WorkoutRun() {
   const [lastCounts, setLastCounts] = useState<Record<string, number>>({})
   const [idx, setIdx] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
 
-  // rest timer (timestamp-based, übersteht Throttling im Hintergrund)
+  // Pausen-Timer (über Endzeitstempel – übersteht gedrosselte Hintergrund-Tabs)
   const [restTotal, setRestTotal] = useState(90)
   const [restLeft, setRestLeft] = useState<number | null>(null)
   const [restEndAt, setRestEndAt] = useState<number | null>(null)
   const firedRef = useRef(false)
   const wakeRef = useRef<WakeLockSentinel | null>(null)
 
-  // summary
   const [summary, setSummary] = useState<null | {
-    xp: number; volume: number; streak: number; level: number; badges: Badge[]; tip: string
+    xp: number; volume: number; streak: number; level: number; badges: Badge[]; tip: string; corrected: boolean
   }>(null)
 
   // Dynamic Double Progression: Vorschlag Gewicht erhöhen (up) oder reduzieren (down)
@@ -56,68 +62,70 @@ export default function WorkoutRun() {
   const celebrated = useRef<Set<string>>(new Set())
   const progressed = useRef<Set<string>>(new Set())
 
-  // Gesamt-Dauer der Session
   const [elapsed, setElapsed] = useState(0)
   const [showTech, setShowTech] = useState(false)
   const [showWhy, setShowWhy] = useState(false)
-
-  // Übung live anpassen
+  const [overview, setOverview] = useState(false)
   const [editEx, setEditEx] = useState(false)
   const [nameDraft, setNameDraft] = useState('')
-
-  // Validierung / Abschluss
   const [repHint, setRepHint] = useState<string | null>(null)
-  const [incomplete, setIncomplete] = useState<{ index: number; name: string; color: string; missing: number }[] | null>(null)
+  const [incomplete, setIncomplete] = useState<{ index: number; name: string; missing: number }[] | null>(null)
+  const [finishing, setFinishing] = useState(false)
+  // zuletzt geändertes Gewicht → „für alle offenen Sätze übernehmen"
+  const [spread, setSpread] = useState<{ exId: string; weight: number } | null>(null)
 
-  // Post-Workout-Tagebuch
+  // Tagebuch nach dem Training
   const [mood, setMood] = useState<number | null>(null)
   const [diaryText, setDiaryText] = useState('')
   const [savedDiary, setSavedDiary] = useState(false)
 
   const load = useCallback(async () => {
     if (!sessionId || !profile) return
-    // Alles in EINEM Aufruf (statt ~30 Einzel-Requests)
-    const boot = await workoutBootstrap(sessionId)
-    const sess = boot.session
-    setSession(sess)
-    setSettings(boot.settings)
-    setRestTotal(boot.settings?.default_rest_seconds ?? 90)
-    const list = boot.exercises as unknown as PlanExercise[]
-    setExs(list)
+    try {
+      // Alles in EINEM Aufruf (statt ~30 Einzel-Requests)
+      const boot = await workoutBootstrap(sessionId)
+      const sess = boot.session
+      setSession(sess)
+      setSettings(boot.settings)
+      setRestTotal(boot.settings?.default_rest_seconds ?? 90)
+      setExs(boot.exercises as unknown as PlanExercise[])
 
-    // Bereits in DIESER Session gespeicherte Sätze (z. B. nach Browser-Reload)
-    const byKey: Record<string, { weight: number | null; reps: number | null; completed: boolean; is_failure: boolean }> = {}
-    boot.current_logs.forEach(l => { if (l.plan_exercise_id) byKey[`${l.plan_exercise_id}|${l.set_number}`] = l })
+      // Bereits in DIESER Session gespeicherte Sätze (z. B. nach Reload)
+      const byKey: Record<string, { weight: number | null; reps: number | null; completed: boolean; is_failure: boolean }> = {}
+      boot.current_logs.forEach(l => { if (l.plan_exercise_id) byKey[`${l.plan_exercise_id}|${l.set_number}`] = l })
 
-    const r: Record<string, Row[]> = {}
-    const sg: Record<string, Sug> = {}
-    const lc: Record<string, number> = {}
-    boot.exercises.forEach(ex => {
-      if (ex.suggestion) sg[ex.id] = ex.suggestion
-      lc[ex.id] = ex.last_count ?? 0
-      const lastArr = ex.last_sets ?? []
-      r[ex.id] = Array.from({ length: ex.sets }, (_, i) => {
-        const prev = lastArr[i]
-        const lastWeight = prev?.weight ?? null
-        const lastReps = prev?.reps ?? null
-        const saved = byKey[`${ex.id}|${i + 1}`]
-        if (saved) {
-          return {
-            weight: saved.weight ?? null, reps: saved.reps ?? null,
-            completed: saved.completed, failure: saved.is_failure, lastWeight, lastReps
+      const r: Record<string, Row[]> = {}
+      const sg: Record<string, Sug> = {}
+      const lc: Record<string, number> = {}
+      boot.exercises.forEach(ex => {
+        if (ex.suggestion) sg[ex.id] = ex.suggestion
+        lc[ex.id] = ex.last_count ?? 0
+        const lastArr = ex.last_sets ?? []
+        r[ex.id] = Array.from({ length: ex.sets }, (_, i) => {
+          const prev = lastArr[i]
+          const lastWeight = prev?.weight ?? null
+          const lastReps = prev?.reps ?? null
+          const saved = byKey[`${ex.id}|${i + 1}`]
+          if (saved) {
+            return { weight: saved.weight ?? null, reps: saved.reps ?? null, completed: saved.completed, failure: saved.is_failure, lastWeight, lastReps }
           }
-        }
-        let w = prev?.weight ?? ex.target_weight ?? null
-        if (sess.is_deload && w != null) w = Math.round((w * 0.5) / 0.25) * 0.25
-        return { weight: w, reps: null, completed: false, failure: false, lastWeight, lastReps }
+          let w = prev?.weight ?? ex.target_weight ?? null
+          if (sess.is_deload && w != null) w = Math.round((w * 0.5) / 0.25) * 0.25
+          return { weight: w, reps: null, completed: false, failure: false, lastWeight, lastReps }
+        })
       })
-    })
-    setRows(r); rowsRef.current = r; setSugs(sg); setLastCounts(lc); setLoading(false)
+      setRows(r); rowsRef.current = r; setSugs(sg); setLastCounts(lc)
+    } catch (e) {
+      console.error(e); setLoadError(true)
+    }
+    setLoading(false)
   }, [sessionId, profile])
 
   useEffect(() => { load() }, [load])
 
-  // timer tick – Restzeit aus Endzeitstempel berechnen
+  const ex = exs[idx]
+
+  // Timer-Takt – Restzeit aus Endzeitstempel berechnen
   useEffect(() => {
     if (restEndAt === null) { setRestLeft(null); return }
     const tick = () => {
@@ -127,24 +135,23 @@ export default function WorkoutRun() {
         firedRef.current = true
         if (settings?.sound_enabled) timerDoneSound()
         if (settings?.vibration_enabled) vibrate([300, 150, 300, 150, 400])
-        if (settings?.notifications_enabled) notify('Pause vorbei! 💪', `${ex?.name ?? 'Nächster Satz'} – auf geht's!`)
+        if (settings?.notifications_enabled) notify('Pause vorbei', `${ex?.name ?? 'Nächster Satz'} – auf geht's!`)
         setRestEndAt(null); setRestLeft(null)
       }
     }
     tick()
     const id = window.setInterval(tick, 250)
     return () => clearInterval(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restEndAt, settings])
 
-  // Screen Wake Lock: Bildschirm während des Trainings anlassen, damit der Timer läuft
+  // Bildschirm während des Trainings anlassen, damit der Timer läuft
   useEffect(() => {
     let active = true
     async function acquire() {
       try {
-        if ('wakeLock' in navigator && active) {
-          wakeRef.current = await navigator.wakeLock.request('screen')
-        }
-      } catch { /* z. B. wenn Tab nicht sichtbar – wird bei visibility neu versucht */ }
+        if ('wakeLock' in navigator && active) wakeRef.current = await navigator.wakeLock.request('screen')
+      } catch { /* z. B. Tab nicht sichtbar – wird bei Sichtbarkeit neu versucht */ }
     }
     acquire()
     const onVis = () => { if (document.visibilityState === 'visible') acquire() }
@@ -157,7 +164,7 @@ export default function WorkoutRun() {
     }
   }, [])
 
-  useEffect(() => { setShowTech(false); setShowWhy(false) }, [idx])
+  useEffect(() => { setShowTech(false); setShowWhy(false); setSpread(null) }, [idx])
 
   // Gesamt-Timer ab Session-Start
   useEffect(() => {
@@ -180,58 +187,59 @@ export default function WorkoutRun() {
     if (restEndAt !== null) setRestEndAt(e => (e ? e + delta * 1000 : e))
   }
 
-  const ex = exs[idx]
-
-  // Satz hinzufügen / entfernen während des Trainings
+  // Satz hinzufügen / letzten Satz entfernen
   async function addSet() {
     if (!ex) return
-    const list = rows[ex.id] ?? []
+    const list = rowsRef.current[ex.id] ?? []
     const lastW = list.length ? list[list.length - 1].weight : ex.target_weight
     const updated = [...list, { weight: lastW ?? null, reps: null, completed: false, failure: false, lastWeight: null, lastReps: null }]
-    setRows(p => { const c = { ...p, [ex.id]: updated }; rowsRef.current = c; return c })
+    const all = { ...rowsRef.current, [ex.id]: updated }
+    rowsRef.current = all
+    setRows(all)
     setExs(prev => prev.map(e => e.id === ex.id ? { ...e, sets: updated.length } : e))
-    await updateExercise(ex.id, { sets: updated.length })
+    try { await updateExercise(ex.id, { sets: updated.length }) } catch (e) { toastError(e) }
   }
-  // Einzelnen Satz löschen + Logs mit neuen Satznummern resyncen
-  async function removeSetAt(i: number) {
+  async function removeLastSet() {
     if (!ex) return
     const list = rows[ex.id] ?? []
     if (list.length <= 1) return
-    const updated = list.filter((_, j) => j !== i)
-    setRows(p => { const c = { ...p, [ex.id]: updated }; rowsRef.current = c; return c })
+    const last = list[list.length - 1]
+    if ((last.completed || last.reps != null) &&
+      !await confirmDialog({ title: 'Letzten Satz entfernen?', body: 'Dieser Satz hat bereits Werte.', confirm: 'Entfernen', danger: true })) return
+    try {
+      await deleteSetLogByNumber(sessionId!, ex.id, list.length)
+      await updateExercise(ex.id, { sets: list.length - 1 })
+    } catch (e) { toastError(e); return }
+    const updated = list.slice(0, -1)
+    const all = { ...rowsRef.current, [ex.id]: updated }
+    rowsRef.current = all
+    setRows(all)
     setExs(prev => prev.map(e => e.id === ex.id ? { ...e, sets: updated.length } : e))
-    await deleteAllSetLogsForExercise(sessionId!, ex.id)
-    for (let j = 0; j < updated.length; j++) {
-      const r = updated[j]
-      if (r.completed || r.weight != null || r.reps != null) {
-        await saveSetLog({
-          session_id: sessionId!, plan_exercise_id: ex.id, exercise_name: ex.name,
-          muscle_group: ex.muscle_group, set_number: j + 1,
-          target_rep_min: ex.rep_min, target_rep_max: ex.rep_max,
-          weight: r.weight, reps: r.reps, is_failure: r.failure, completed: r.completed, rest_seconds: restTotal
-        })
-      }
-    }
-    await updateExercise(ex.id, { sets: updated.length })
   }
   async function saveName() {
     if (!ex) return
     const n = nameDraft.trim()
     if (!n) return
-    setExs(prev => prev.map(e => e.id === ex.id ? { ...e, name: n } : e))
-    setEditEx(false)
     await updateExercise(ex.id, { name: n })
     await renameSessionExercise(sessionId!, ex.id, n)
+    setExs(prev => prev.map(e => e.id === ex.id ? { ...e, name: n } : e))
+    setEditEx(false)
   }
 
   function updateRow(exId: string, i: number, patch: Partial<Row>) {
-    setRows(prev => {
-      const copy = { ...prev }
-      copy[exId] = copy[exId].map((row, j) => j === i ? { ...row, ...patch } : row)
-      rowsRef.current = copy
-      return copy
-    })
+    // rowsRef sofort (synchron) aktualisieren: das Speichern liest daraus und
+    // darf nie einen veralteten Stand erwischen
+    const copy = { ...rowsRef.current, [exId]: (rowsRef.current[exId] ?? []).map((row, j) => j === i ? { ...row, ...patch } : row) }
+    rowsRef.current = copy
+    setRows(copy)
+    if (patch.weight != null) setSpread({ exId, weight: patch.weight })
     debouncedPersist(exId, i)
+  }
+  // Gewicht auf alle noch offenen Sätze der Übung übertragen
+  function applyWeightToOpen(exId: string, weight: number) {
+    const list = rowsRef.current[exId] ?? []
+    list.forEach((r, i) => { if (!r.completed && r.weight !== weight) updateRow(exId, i, { weight }) })
+    setSpread(null)
   }
 
   // Eingetippte Werte automatisch sichern (auch ohne Abhaken) → übersteht Reload
@@ -240,12 +248,13 @@ export default function WorkoutRun() {
     if (persistTimers.current[key]) clearTimeout(persistTimers.current[key])
     persistTimers.current[key] = window.setTimeout(() => persistSet(exId, i), 500)
   }
-  async function persistSet(exId: string, i: number) {
+  function persistSet(exId: string, i: number) {
     const ex2 = exs.find(e => e.id === exId)
     const row = rowsRef.current[exId]?.[i]
     if (!ex2 || !row) return
-    if (row.weight == null && row.reps == null && !row.completed) return // nichts zu speichern
-    await saveSetLog({
+    if (row.weight == null && row.reps == null && !row.completed) return
+    // saveSetLog legt den Satz in die Warteschlange und wirft nie
+    saveSetLog({
       session_id: sessionId!, plan_exercise_id: exId, exercise_name: ex2.name,
       muscle_group: ex2.muscle_group, set_number: i + 1,
       target_rep_min: ex2.rep_min, target_rep_max: ex2.rep_max,
@@ -254,11 +263,11 @@ export default function WorkoutRun() {
     })
   }
 
-  async function toggleComplete(exId: string, i: number) {
+  function toggleComplete(exId: string, i: number) {
     const ex2 = exs.find(e => e.id === exId)!
-    const cur = rows[exId][i]
+    const cur = rowsRef.current[exId][i]
     const next = !cur.completed
-    // Satz kann nur abgehakt werden, wenn Reps eingetragen sind
+    // Satz kann nur abgehakt werden, wenn Wiederholungen eingetragen sind
     if (next && (cur.reps == null || cur.reps <= 0)) {
       const key = `${exId}|${i}`
       setRepHint(key)
@@ -266,26 +275,17 @@ export default function WorkoutRun() {
       setTimeout(() => setRepHint(h => (h === key ? null : h)), 2800)
       return
     }
-    const updated = rows[exId].map((r, j) => j === i ? { ...r, completed: next } : r)
-    setRows(prev => { const c = { ...prev, [exId]: updated }; rowsRef.current = c; return c })
-    const row = updated[i]
+    const updated = rowsRef.current[exId].map((r, j) => j === i ? { ...r, completed: next } : r)
+    const all = { ...rowsRef.current, [exId]: updated }
+    rowsRef.current = all
+    setRows(all)
+    if (persistTimers.current[`${exId}|${i}`]) clearTimeout(persistTimers.current[`${exId}|${i}`])
+    persistSet(exId, i)
     if (next) {
       if (settings?.sound_enabled) beep(740, 0.1)
       if (settings?.vibration_enabled) vibrate(40)
-      await saveSetLog({
-        session_id: sessionId!, plan_exercise_id: exId, exercise_name: ex2.name,
-        muscle_group: ex2.muscle_group, set_number: i + 1,
-        target_rep_min: ex2.rep_min, target_rep_max: ex2.rep_max,
-        weight: row.weight, reps: row.reps, is_failure: row.failure,
-        completed: true, rest_seconds: restTotal
-      })
       startRest()
       maybeCelebrateDDP(ex2, updated)
-    } else {
-      await saveSetLog({
-        session_id: sessionId!, plan_exercise_id: exId, exercise_name: ex2.name,
-        set_number: i + 1, weight: row.weight, reps: row.reps, completed: false
-      })
     }
   }
 
@@ -323,249 +323,336 @@ export default function WorkoutRun() {
 
   const totalSets = exs.reduce((a, e) => a + e.sets, 0)
   const doneSets = Object.values(rows).flat().filter(r => r.completed).length
+  const doneOf = (e: PlanExercise) => (rows[e.id] ?? []).filter(r => r.completed).length
 
-  function gotoNext() { setIdx(i => i + 1); window.scrollTo(0, 0) }
+  function goto(i: number) { setIdx(i); window.scrollTo(0, 0) }
 
   function requestFinish() {
     const miss = exs
-      .map((e, index) => ({ index, name: e.name, color: e.color, missing: (rows[e.id] ?? []).filter(r => !r.completed).length }))
+      .map((e, index) => ({ index, name: e.name, missing: (rows[e.id] ?? []).filter(r => !r.completed).length }))
       .filter(m => m.missing > 0)
     if (miss.length) { setIncomplete(miss); return }
     doFinish()
   }
+  // Von „Heute" aus („Abschließen" bei vergessenem Training) direkt in den Abschluss
+  const autoFinish = useRef(params.get('abschluss') === '1')
+  useEffect(() => {
+    if (!loading && exs.length && autoFinish.current) { autoFinish.current = false; requestFinish() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, exs.length])
 
   async function doFinish() {
-    if (!profile || !sessionId) return
-    // persist any rows that have data but weren't toggled complete? Only completed count for stats.
-    const res = await finalizeSession(sessionId)
-    invalidateAll()
-    if (settings?.sound_enabled) successSound()
-    vibrate([100, 60, 100, 60, 200])
+    if (!profile || !sessionId || finishing) return
+    setFinishing(true)
+    try {
+      // offene Eingaben (Entprell-Timer) sofort sichern
+      Object.keys(persistTimers.current).forEach(k => {
+        clearTimeout(persistTimers.current[k])
+        const [exId, i] = k.split('|'); persistSet(exId, Number(i))
+      })
+      persistTimers.current = {}
+      const res = await finalizeSession(sessionId)
+      // Vergessenes Training: Dauer nur bis zum letzten Satz zählen
+      let corrected = false
+      if (session && isStale(session.started_at)) {
+        const d = saneDuration(session.started_at, await lastSetTime(sessionId))
+        await updateSession(sessionId, { duration_seconds: d.seconds, completed_at: d.endedAt })
+        await recomputeStats(profile.id)
+        corrected = true
+      }
+      invalidateAll()
+      if (settings?.sound_enabled) successSound()
+      vibrate([100, 60, 100, 60, 200])
 
-    // DDP progression happened if the user confirmed at least one weight increase
-    const didIncrease = progressed.current.size > 0
-    const [stats, week, tip1, allBadges] = await Promise.all([
-      getStats(profile.id), getWeeklyTarget(profile.id, isoWeekStart()), tipOfTheDay(), getBadges()
-    ])
-    const newCodes = stats ? await evaluateBadges(profile.id, stats, {
-      totalVolume: res.total_volume, isDeload: session?.is_deload ?? false,
-      startedHour: session ? new Date(session.started_at).getHours() : 12,
-      didIncrease, weeklyAchieved: week?.achieved ?? false
-    }) : []
-    const badgeObjs = allBadges.filter(b => newCodes.includes(b.code))
-    const tip = tip1?.text ?? ''
-    setSummary({ xp: res.xp_earned, volume: res.total_volume, streak: res.streak, level: res.level, badges: badgeObjs, tip })
+      const didIncrease = progressed.current.size > 0
+      const [stats, week, tip1, allBadges] = await Promise.all([
+        getStats(profile.id), getWeeklyTarget(profile.id, isoWeekStart()), tipOfTheDay(), getBadges()
+      ])
+      const newCodes = stats ? await evaluateBadges(profile.id, stats, {
+        totalVolume: res.total_volume, isDeload: session?.is_deload ?? false,
+        startedHour: session ? new Date(session.started_at).getHours() : 12,
+        didIncrease, weeklyAchieved: week?.achieved ?? false
+      }) : []
+      setSummary({
+        xp: res.xp_earned, volume: res.total_volume, streak: stats?.current_streak ?? res.streak, level: stats?.level ?? res.level,
+        badges: allBadges.filter(b => newCodes.includes(b.code)), tip: tip1?.text ?? '', corrected
+      })
+    } catch (e) {
+      console.error(e); toastError(e)
+    }
+    setFinishing(false)
   }
 
   async function finishAndGoHome() {
-    // Bewertung + Notiz gehören zum Trainingsobjekt (= Tagebuch-Eintrag des Trainings)
+    // Bewertung + Notiz gehören zum Training (= Tagebuch-Eintrag des Trainings)
     if ((mood || diaryText.trim()) && !savedDiary) {
-      await updateSession(sessionId!, { notes: diaryText.trim() || null, mood: mood ?? null })
-      setSavedDiary(true)
+      try {
+        await updateSession(sessionId!, { notes: diaryText.trim() || null, mood: mood ?? null })
+        setSavedDiary(true)
+      } catch (e) { toastError(e); return }
     }
     nav('/')
   }
 
-  async function cancel() {
-    if (confirm('Training abbrechen und verwerfen?')) {
+  async function discard() {
+    if (!await confirmDialog({
+      title: 'Training verwerfen?', body: 'Alle Sätze dieses Trainings werden gelöscht. Das lässt sich nicht rückgängig machen.',
+      confirm: 'Verwerfen', danger: true
+    })) return
+    try {
       await deleteSession(sessionId!)
       invalidateAll()
+      toast('Training verworfen')
       nav('/workout')
-    }
+    } catch (e) { toastError(e) }
   }
 
   if (loading) return <div className="min-h-screen grid place-items-center"><Spinner label="Training wird geladen…" /></div>
-  if (!ex) return (
+  if (loadError || !ex) return (
     <div className="min-h-screen grid place-items-center p-6 text-center">
       <div>
-        <p className="text-white/60 mb-4">Keine Übungen in dieser Session.</p>
-        <button className="btn-primary" onClick={() => nav('/workout')}>Zurück</button>
+        <p className="text-white/70 mb-4">{loadError ? 'Das Training konnte nicht geladen werden – bist du online?' : 'Keine Übungen in diesem Training.'}</p>
+        <div className="flex gap-2 justify-center">
+          {loadError && <button className="btn-primary" onClick={() => { setLoadError(false); setLoading(true); load() }}>Erneut versuchen</button>}
+          <button className="btn-ghost" onClick={() => nav('/workout')}>Zurück</button>
+        </div>
       </div>
     </div>
   )
 
   const sug = sugs[ex.id]
   const color = MUSCLE_HEX[ex.muscle_group] ?? '#64748b'
+  const list = rows[ex.id] ?? []
+  const step = ex.unit === 'kg' ? 2.5 : 5
+  const canSpread = spread && spread.exId === ex.id && list.some(r => !r.completed && r.weight !== spread.weight)
+  const h = Math.floor(elapsed / 3600)
 
   return (
     <div className="min-h-screen flex flex-col bg-bg">
-      {/* Header */}
-      <header className="pt-safe px-4 pt-3 pb-2 sticky top-0 bg-bg/95 backdrop-blur z-10 border-b border-white/5">
-        <div className="flex items-center justify-between mb-2">
-          <button className="btn-ghost !px-3 !py-1.5 text-sm" onClick={cancel}>✕</button>
-          <div className="text-center min-w-0 px-2">
-            <p className="text-[11px] text-white/45 truncate">{session?.day_title}</p>
-            <p className="text-base font-bold tabular-nums leading-none">
-              ⏱ {Math.floor(elapsed / 3600) > 0 ? `${Math.floor(elapsed / 3600)}:` : ''}{String(Math.floor((elapsed % 3600) / 60)).padStart(Math.floor(elapsed / 3600) > 0 ? 2 : 1, '0')}:{String(elapsed % 60).padStart(2, '0')}
+      {/* Kopf: minimieren · Zeit · fertig */}
+      <header className="pt-safe px-2 pb-2 sticky top-0 bg-bg/95 backdrop-blur z-10 border-b border-white/[0.07]">
+        <div className="flex items-center justify-between gap-1 pt-1">
+          <IconButton icon="down" label="Training minimieren (läuft weiter)" onClick={() => nav('/')} />
+          <div className="text-center min-w-0 px-1">
+            <p className="text-[11px] text-white/60 truncate">{session?.day_title}</p>
+            <p className="num text-lg leading-none flex items-center justify-center gap-1.5">
+              <Icon name="timer" size={15} className="text-white/60" />
+              {h > 0 ? `${h}:` : ''}{String(Math.floor((elapsed % 3600) / 60)).padStart(h > 0 ? 2 : 1, '0')}:{String(elapsed % 60).padStart(2, '0')}
             </p>
           </div>
-          <button className="btn-accent !px-3 !py-1.5 text-sm" onClick={requestFinish}>Fertig ✓</button>
+          <button className="btn-accent btn-sm !min-h-[40px] mr-2" disabled={finishing} onClick={requestFinish}>
+            {finishing ? '…' : <>Fertig <Icon name="check" size={16} /></>}
+          </button>
         </div>
-        <div className="flex items-center gap-2">
-          <ProgressBar pct={(doneSets / Math.max(1, totalSets)) * 100} color="#22c55e" />
-          <span className="text-xs text-white/50 shrink-0">{doneSets}/{totalSets}</span>
+        <div className="flex items-center gap-2 px-2 mt-2">
+          <ProgressBar pct={(doneSets / Math.max(1, totalSets)) * 100} color={C.success} />
+          <span className="text-xs text-white/60 shrink-0 tabular-nums">{doneSets}/{totalSets}</span>
         </div>
-        {session?.is_deload && <p className="text-xs text-accent mt-1">🧘 Deload – Gewichte ~50 %</p>}
+        {pending > 0 && (
+          <p className="text-[11px] text-accent mt-1.5 px-2 flex items-center gap-1.5" role="status">
+            <Icon name="cloudOff" size={14} /> {pending === 1 ? '1 Satz wartet' : `${pending} Sätze warten`} auf Verbindung – gesichert im Gerät
+          </p>
+        )}
+        {session?.is_deload && <p className="text-xs text-accent mt-1 px-2">Deload – Gewichte etwa 50 %</p>}
       </header>
 
-      {/* Exercise body */}
-      <main className="flex-1 px-4 py-4 pb-56 md:pb-40 overflow-y-auto">
-        <p className="text-xs text-white/40">Übung {idx + 1} / {exs.length}</p>
-        <h1 className="text-2xl font-bold flex items-center gap-2.5 mt-1">
+      <main className="flex-1 px-4 py-4 pb-56 md:pb-40">
+        {/* Übungsübersicht zum Springen */}
+        <button className="flex items-center gap-1.5 text-xs font-semibold text-white/60 min-h-[40px] -mt-2" onClick={() => setOverview(true)}>
+          <Icon name="list" size={16} /> Übung {idx + 1} / {exs.length} · Übersicht
+        </button>
+        <h1 className="text-2xl font-bold font-display flex items-center gap-2.5">
           <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: color }} />
-          <span className="text-white flex-1">{ex.name}</span>
-          <button className="btn-ghost !px-2 !py-1 text-sm shrink-0" onClick={() => { setNameDraft(ex.name); setEditEx(true) }}>✏️</button>
+          <span className="flex-1 min-w-0">{ex.name}</span>
+          <IconButton icon="pencil" label="Übung umbenennen" onClick={() => { setNameDraft(ex.name); setEditEx(true) }} />
         </h1>
-        <p className="text-white/55 mt-1">
+        <p className="text-white/70 -mt-1">
           {ex.sets} × {ex.rep_min}–{ex.rep_max}{ex.per_side ? '/Seite' : ''}
           {ex.target_weight != null && <> · {fmtWeight(ex.target_weight, ex.unit)}</>}
         </p>
 
         {/* Anstrengungs-Anweisung (evidenzbasiert) */}
-        <div className="mt-3 rounded-xl border border-primary/25 bg-primary/10 p-3">
+        <div className="mt-3 rounded-xl border border-white/10 bg-surface p-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-sky-200">{effortInfo(ex.effort_code).label}</p>
-            <button className="text-xs text-white/45 underline underline-offset-2" onClick={() => setShowWhy(s => !s)}>
+            <p className="text-sm font-semibold">{effortInfo(ex.effort_code).label}</p>
+            <button className="text-xs text-white/60 underline underline-offset-4 min-h-[40px] min-w-[44px] px-1 -my-2" onClick={() => setShowWhy(s => !s)}>
               {showWhy ? 'schließen' : 'Warum?'}
             </button>
           </div>
-          {showWhy && <p className="text-xs text-white/65 leading-relaxed mt-1.5">{effortInfo(ex.effort_code).explain}</p>}
+          {showWhy && <p className="text-xs text-white/70 leading-relaxed mt-1.5">{effortInfo(ex.effort_code).explain}</p>}
         </div>
 
         {ex.is_warning && ex.cue && (
-          <div className="mt-3 text-sm bg-danger/10 border border-danger/20 rounded-xl p-3 text-red-200/90">{ex.cue}</div>
+          <div className="mt-3 text-sm bg-danger/10 border border-danger/25 rounded-xl p-3 text-danger flex gap-2">
+            <Icon name="warn" size={18} className="mt-0.5" /><span>{ex.cue}</span>
+          </div>
         )}
-        {!ex.is_warning && ex.cue && <p className="text-sm text-white/45 mt-2 leading-snug">{ex.cue}</p>}
+        {!ex.is_warning && ex.cue && <p className="text-sm text-white/60 mt-2 leading-snug">{ex.cue}</p>}
 
         {ex.technique && (
           <div className="mt-3">
-            <button className="btn-ghost w-full !justify-between text-sm" onClick={() => setShowTech(s => !s)}>
+            <button className="btn-ghost w-full !justify-between text-sm" onClick={() => setShowTech(s => !s)} aria-expanded={showTech}>
               <span>Ausführung im Detail</span>
-              <span className={cls('transition-transform', showTech && 'rotate-180')}>▾</span>
+              <Icon name="down" size={18} className={cls('transition-transform', showTech && 'rotate-180')} />
             </button>
             {showTech && (
-              <p className="text-sm text-white/70 leading-relaxed mt-2 bg-surface2 rounded-xl p-3 whitespace-pre-wrap">{ex.technique}</p>
+              <p className="text-sm text-white/80 leading-relaxed mt-2 bg-surface rounded-xl p-3 whitespace-pre-wrap">{ex.technique}</p>
             )}
           </div>
         )}
 
         {sug && (
-          <div className={cls('mt-3 text-sm rounded-xl p-3 border',
-            sug.action === 'increase' ? 'bg-success/10 border-success/30 text-green-200'
-              : sug.action === 'decrease' ? 'bg-accent/10 border-accent/30 text-amber-200'
-                : sug.action === 'hold' ? 'bg-white/5 border-white/10 text-white/70'
-                  : 'bg-primary/10 border-primary/20 text-sky-200')}>
-            {sug.action === 'increase' ? '📈' : sug.action === 'decrease' ? '⬇️' : '💡'} {sug.message}
+          <div className={cls('mt-3 text-sm rounded-xl p-3 border flex gap-2',
+            sug.action === 'increase' ? 'bg-success/10 border-success/30 text-success'
+              : sug.action === 'decrease' ? 'bg-accent/10 border-accent/30 text-accent'
+                : 'bg-white/5 border-white/10 text-white/80')}>
+            <Icon name={sug.action === 'increase' ? 'trendUp' : sug.action === 'decrease' ? 'trendDown' : 'info'} size={18} className="mt-0.5" />
+            <span>{sug.message}</span>
           </div>
         )}
 
-        {/* Sets */}
+        {/* Sätze */}
         <div className="mt-5 space-y-2">
-          <div className="grid grid-cols-[1.4rem_1fr_1fr_2.4rem_1.4rem] gap-1.5 px-1 text-[11px] text-white/40 font-medium">
-            <span>#</span><span>Gewicht ({ex.unit})</span><span>Reps</span><span className="text-center">✓</span><span></span>
+          <div className="grid grid-cols-[1.25rem_1fr_1fr_3rem] gap-2 px-1 text-[11px] text-white/60 font-medium">
+            <span>#</span><span>Gewicht ({ex.unit})</span><span>Wiederholungen</span><span className="text-center">fertig</span>
           </div>
-          {(rows[ex.id] ?? []).map((row, i) => (
+          {list.map((row, i) => (
             <div key={i}>
-              <div className={cls('grid grid-cols-[1.4rem_1fr_1fr_2.4rem_1.4rem] gap-1.5 items-center rounded-xl p-2 transition',
-                row.completed ? 'bg-success/15 border border-success/30' : 'bg-surface2')}>
-                <span className="text-center font-bold text-white/60 text-sm">{i + 1}</span>
-                <NumberStepper value={row.weight} step={ex.unit === 'kg' ? 2.5 : 5}
+              <div className={cls('grid grid-cols-[1.25rem_1fr_1fr_3rem] gap-2 items-center rounded-2xl p-2 transition border',
+                row.completed ? 'bg-success/10 border-success/30' : 'bg-surface border-white/[0.07]')}>
+                <span className="text-center font-bold text-white/70 text-sm">{i + 1}</span>
+                <NumberStepper value={row.weight} step={step} label={`Gewicht Satz ${i + 1}`}
                   onChange={(v) => updateRow(ex.id, i, { weight: v })} />
-                <NumberStepper value={row.reps} step={1} placeholder={`${ex.rep_min}-${ex.rep_max}`}
+                <NumberStepper value={row.reps} step={1} placeholder={`${ex.rep_min}–${ex.rep_max}`} label={`Wiederholungen Satz ${i + 1}`}
                   onChange={(v) => updateRow(ex.id, i, { reps: v })} />
                 <button onClick={() => toggleComplete(ex.id, i)}
-                  className={cls('h-10 rounded-lg font-bold text-lg transition active:scale-90',
-                    row.completed ? 'bg-success text-white' : 'bg-white/10 text-white/40')}>
-                  {row.completed ? '✓' : '○'}
+                  aria-label={row.completed ? `Satz ${i + 1} wieder öffnen` : `Satz ${i + 1} abhaken`} aria-pressed={row.completed}
+                  className={cls('h-12 w-12 rounded-xl grid place-items-center transition active:scale-90',
+                    row.completed ? 'bg-success text-bg' : 'bg-white/10 text-white/60')}>
+                  <Icon name="check" size={24} strokeWidth={row.completed ? 2.6 : 1.8} />
                 </button>
-                <button onClick={() => removeSetAt(i)} disabled={(rows[ex.id]?.length ?? 0) <= 1}
-                  className="text-white/30 disabled:opacity-20 active:scale-90 text-sm" title="Satz löschen">🗑️</button>
               </div>
               {row.lastReps != null && <LastHint row={row} unit={ex.unit} />}
             </div>
           ))}
+
+          {canSpread && spread && (
+            <button className="btn-ghost w-full text-sm" onClick={() => applyWeightToOpen(ex.id, spread.weight)}>
+              <Icon name="copy" size={16} /> {fmtWeight(spread.weight, ex.unit)} für alle offenen Sätze übernehmen
+            </button>
+          )}
+
           {(() => {
             const lc = lastCounts[ex.id] ?? 0
             if (lc <= 0) return null
-            const done = (rows[ex.id] ?? []).filter(r => r.completed).length
+            const done = list.filter(r => r.completed).length
             return done >= lc
-              ? <p className="text-sm px-1 text-success font-semibold animate-pop">✅ Erfolg! {done}/{lc} Sätze – mindestens so viel wie letztes Mal 💪</p>
-              : <p className="text-xs px-1 text-white/45">Sätze: {done}/{lc} · letztes Mal {lc} – schaff sie alle für den Erfolg</p>
+              ? <p className="text-sm px-1 text-success font-semibold animate-pop">{done}/{lc} Sätze – mindestens so viel wie letztes Mal</p>
+              : <p className="text-xs px-1 text-white/60">Sätze: {done}/{lc} · letztes Mal {lc}</p>
           })()}
           {repHint?.startsWith(`${ex.id}|`) && (
-            <p className="text-danger text-sm px-1 animate-pop">⚠️ Bitte zuerst die Wiederholungen eintragen, dann abhaken.</p>
+            <p className="text-danger text-sm px-1 animate-pop" role="alert">Bitte zuerst die Wiederholungen eintragen, dann abhaken.</p>
           )}
-          <button className="btn-ghost w-full text-sm mt-1" onClick={addSet}>+ Satz hinzufügen</button>
+          <div className="flex gap-2 pt-1">
+            <button className="btn-ghost flex-1 text-sm" onClick={addSet}><Icon name="plus" size={16} /> Satz</button>
+            <button className="btn-ghost flex-1 text-sm" disabled={list.length <= 1} onClick={removeLastSet}><Icon name="minus" size={16} /> Letzter Satz</button>
+          </div>
         </div>
 
-        {/* Exercise nav */}
+        {/* Übungs-Navigation */}
         <div className="flex gap-2 mt-6">
-          <button className="btn-ghost flex-1" disabled={idx === 0} onClick={() => { setIdx(i => i - 1); window.scrollTo(0, 0) }}>← Zurück</button>
+          <button className="btn-ghost flex-1 !min-h-[52px]" disabled={idx === 0} onClick={() => goto(idx - 1)}><Icon name="left" size={18} /> Zurück</button>
           {idx < exs.length - 1
-            ? <button className="btn-primary flex-1" onClick={gotoNext}>Nächste →</button>
-            : <button className="btn-accent flex-1" onClick={requestFinish}>Training beenden ✓</button>}
+            ? <button className="btn-primary flex-1 !min-h-[52px]" onClick={() => goto(idx + 1)}>Nächste <Icon name="right" size={18} /></button>
+            : <button className="btn-accent flex-1 !min-h-[52px]" disabled={finishing} onClick={requestFinish}>Training beenden</button>}
         </div>
       </main>
 
-      {/* Rest timer bar – auf Mobil über der Bottom-Nav, ab md am unteren Rand */}
-      <div className="fixed inset-x-0 z-20 bg-surface/95 backdrop-blur border-t border-white/10 bottom-[calc(4rem+env(safe-area-inset-bottom))] md:bottom-0 md-pb-safe">
-        <div className="px-4 py-3 max-w-2xl mx-auto">
+      {/* Pausen-Timer – auf dem Handy direkt über der Navigation */}
+      <div className="fixed inset-x-0 above-nav z-20 bg-surface border-t border-white/10">
+        <div className="px-3 py-2.5 max-w-2xl mx-auto">
           {restLeft !== null ? (
-            <div className="flex items-center gap-3">
-              <div className="flex-1">
+            <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-sm text-white/60">Pause</span>
-                  <span className="text-2xl font-extrabold tabular-nums" style={{ color: restLeft <= 5 ? '#ef4444' : '#0ea5e9' }}>
+                  <span className="text-sm text-white/70">Pause</span>
+                  <span className={cls('num text-2xl', restLeft <= 5 ? 'text-danger' : 'text-primary')}>
                     {Math.floor(restLeft / 60)}:{String(restLeft % 60).padStart(2, '0')}
                   </span>
                 </div>
-                <ProgressBar pct={(restLeft / restTotal) * 100} color={restLeft <= 5 ? '#ef4444' : '#0ea5e9'} />
+                <ProgressBar pct={(restLeft / restTotal) * 100} color={restLeft <= 5 ? C.danger : C.primary} />
               </div>
-              <button className="btn-ghost !px-3" onClick={() => adjustRest(-15)}>-15</button>
-              <button className="btn-ghost !px-3" onClick={() => adjustRest(15)}>+15</button>
-              <button className="btn-primary !px-3" onClick={stopRest}>Skip</button>
+              <button className="btn-ghost !px-3" onClick={() => adjustRest(-15)} aria-label="15 Sekunden kürzer">−15</button>
+              <button className="btn-ghost !px-3" onClick={() => adjustRest(15)} aria-label="15 Sekunden länger">+15</button>
+              <button className="btn-primary !px-3" onClick={stopRest}>Weiter</button>
             </div>
           ) : (
-            <div className="flex items-center gap-3">
-              <button className="btn-ghost !px-3" onClick={() => adjustRest(-15)}>-15</button>
-              <button className="btn-primary flex-1" onClick={startRest}>⏱️ Pause {restTotal}s starten</button>
-              <button className="btn-ghost !px-3" onClick={() => adjustRest(15)}>+15</button>
+            <div className="flex items-center gap-2">
+              <button className="btn-ghost !px-3" onClick={() => adjustRest(-15)} aria-label="Pause 15 Sekunden kürzer">−15</button>
+              <button className="btn-ghost flex-1" onClick={startRest}><Icon name="timer" size={18} /> Pause {restTotal} s starten</button>
+              <button className="btn-ghost !px-3" onClick={() => adjustRest(15)} aria-label="Pause 15 Sekunden länger">+15</button>
             </div>
           )}
         </div>
       </div>
 
-      {/* Übung umbenennen */}
-      {editEx && ex && (
-        <Modal open onClose={() => setEditEx(false)} title="Übung anpassen">
-          <div className="space-y-3">
-            <div>
-              <label className="label">Name der Übung</label>
-              <input className="input" value={nameDraft} onChange={e => setNameDraft(e.target.value)} autoFocus />
-            </div>
-            <p className="text-xs text-white/45">Sätze fügst du direkt in der Übung mit „+ Satz" / „− Satz" hinzu oder entfernst sie. Änderungen gelten auch für deinen Plan.</p>
-            <button className="btn-primary w-full" onClick={saveName}>Speichern</button>
+      {/* Übersicht aller Übungen */}
+      {overview && (
+        <Modal open onClose={() => setOverview(false)} title="Übungen in diesem Training">
+          <div className="space-y-2">
+            {exs.map((e, i) => {
+              const done = doneOf(e)
+              return (
+                <button key={e.id} onClick={() => { goto(i); setOverview(false) }}
+                  className={cls('w-full min-h-[52px] rounded-xl px-3.5 flex items-center gap-3 text-left border transition active:scale-[0.99]',
+                    i === idx ? 'border-primary bg-primary/10' : 'border-white/[0.07] bg-surface2')}>
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: MUSCLE_HEX[e.muscle_group] ?? '#64748b' }} />
+                  <span className="flex-1 min-w-0 font-semibold truncate">{e.name}</span>
+                  <span className={cls('text-sm tabular-nums shrink-0', done >= e.sets ? 'text-success font-bold' : 'text-white/60')}>
+                    {done >= e.sets ? <Icon name="check" size={18} /> : `${done}/${e.sets}`}
+                  </span>
+                </button>
+              )
+            })}
+            <button className="w-full min-h-[44px] text-sm text-danger font-semibold mt-2 flex items-center justify-center gap-2"
+              onClick={() => { setOverview(false); discard() }}>
+              <Icon name="trash" size={16} /> Training verwerfen
+            </button>
           </div>
         </Modal>
       )}
 
-      {/* Unvollständig-Warnung */}
+      {/* Übung umbenennen */}
+      {editEx && (
+        <Modal open onClose={() => setEditEx(false)} title="Übung umbenennen">
+          <div className="space-y-3">
+            <div>
+              <label className="label" htmlFor="ex-name">Name der Übung</label>
+              <input id="ex-name" className="input" value={nameDraft} onChange={e => setNameDraft(e.target.value)} autoFocus />
+            </div>
+            <p className="text-xs text-white/60">Gilt auch für deinen Plan. Der bisherige Verlauf dieser Übung bleibt in der Statistik zusammen.</p>
+            <AsyncButton className="btn-primary w-full" onClick={saveName} busyLabel="Speichern…">Speichern</AsyncButton>
+          </div>
+        </Modal>
+      )}
+
+      {/* Abschluss-Übersicht bei offenen Sätzen */}
       {incomplete && (
-        <Modal open onClose={() => setIncomplete(null)} title="Training noch nicht komplett">
+        <Modal open onClose={() => setIncomplete(null)} title="Noch offene Sätze">
           <div className="space-y-4">
-            <p className="text-white/75">Diese Übungen haben noch offene Sätze. Tippe drauf, um direkt hinzuspringen:</p>
+            <p className="text-white/80 text-sm">Tippe eine Übung an, um direkt hinzuspringen – oder beende das Training so.</p>
             <div className="space-y-2">
               {incomplete.map(m => (
-                <button key={m.index} onClick={() => { setIdx(m.index); setIncomplete(null); window.scrollTo(0, 0) }}
-                  className="card w-full text-left flex items-center justify-between active:scale-[0.99]">
-                  <span className="font-semibold">{m.color} {m.name}</span>
-                  <span className="text-sm text-white/50">{m.missing} Satz{m.missing > 1 ? 'e' : ''} offen →</span>
+                <button key={m.index} onClick={() => { goto(m.index); setIncomplete(null) }}
+                  className="w-full min-h-[52px] rounded-xl bg-surface2 border border-white/[0.07] px-3.5 text-left flex items-center justify-between gap-3 active:scale-[0.99]">
+                  <span className="font-semibold min-w-0 truncate">{m.name}</span>
+                  <span className="text-sm text-white/60 shrink-0">{m.missing} offen</span>
                 </button>
               ))}
             </div>
             <div className="flex gap-2">
               <button className="btn-primary flex-1" onClick={() => setIncomplete(null)}>Weiter trainieren</button>
-              <button className="btn-ghost flex-1" onClick={() => { setIncomplete(null); doFinish() }}>Trotzdem beenden</button>
+              <button className="btn-ghost flex-1" disabled={finishing} onClick={() => { setIncomplete(null); doFinish() }}>Trotzdem beenden</button>
             </div>
           </div>
         </Modal>
@@ -573,60 +660,53 @@ export default function WorkoutRun() {
 
       {/* DDP-Vorschlag: erhöhen (up) oder reduzieren (down) */}
       {ddp && (
-        <Modal open onClose={() => setDdp(null)} title={ddp.direction === 'up' ? 'Rep-Range geknackt!' : 'Unter der Rep-Range'}>
+        <Modal open onClose={() => setDdp(null)} title={ddp.direction === 'up' ? 'Wiederholungsbereich geknackt' : 'Unter dem Wiederholungsbereich'}>
           <div className="space-y-4 text-center">
-            {ddp.direction === 'up' ? (
-              <>
-                
-                <p className="text-white/80">
-                  Du hast bei <span className="font-bold text-white">{ddp.name}</span> alle Sätze am
-                  oberen Ende der Wiederholungs-Range geschafft – <b>Dynamic Double Progression!</b>
-                </p>
-              </>
-            ) : (
-              <>
-                
-                <p className="text-white/80">
-                  Bei <span className="font-bold text-white">{ddp.name}</span> warst du unter der Mindest-Range.
-                  Reduziere das Gewicht, damit du wieder sauber im Zielbereich trainierst.
-                </p>
-              </>
-            )}
-            <div className={cls('card', ddp.direction === 'up' ? 'bg-success/10 border-success/30' : 'bg-accent/10 border-accent/30')}>
-              <p className="text-sm text-white/60">Neues Arbeitsgewicht</p>
-              <p className={cls('text-2xl font-extrabold', ddp.direction === 'up' ? 'text-success' : 'text-accent')}>
+            <p className="text-white/85 text-sm">
+              {ddp.direction === 'up'
+                ? <>Bei <b>{ddp.name}</b> hast du alle Sätze am oberen Ende geschafft. Zeit für mehr Gewicht.</>
+                : <>Bei <b>{ddp.name}</b> warst du unter dem Mindestwert. Mit etwas weniger Gewicht trainierst du wieder sauber im Zielbereich.</>}
+            </p>
+            <div className={cls('rounded-2xl border p-4', ddp.direction === 'up' ? 'bg-success/10 border-success/30' : 'bg-accent/10 border-accent/30')}>
+              <p className="text-sm text-white/70">Neues Arbeitsgewicht</p>
+              <p className={cls('num text-2xl', ddp.direction === 'up' ? 'text-success' : 'text-accent')}>
                 {fmtWeight(ddp.current, ddp.unit)} → {fmtWeight(ddp.suggested, ddp.unit)}
               </p>
             </div>
             <div className="flex items-center justify-center gap-2">
-              <button className="btn-ghost !px-3" onClick={() => setDdp(d => d && { ...d, suggested: Math.max(0, d.suggested - (ddp.unit === 'kg' ? 2.5 : 5)) })}>−</button>
-              <span className="text-sm text-white/60">Gewicht anpassen</span>
-              <button className="btn-ghost !px-3" onClick={() => setDdp(d => d && { ...d, suggested: d.suggested + (ddp.unit === 'kg' ? 2.5 : 5) })}>+</button>
+              <IconButton icon="minus" label="Vorschlag verringern" className="bg-white/[0.07]"
+                onClick={() => setDdp(d => d && { ...d, suggested: Math.max(0, d.suggested - (ddp.unit === 'kg' ? 2.5 : 5)) })} />
+              <span className="text-sm text-white/70">Gewicht anpassen</span>
+              <IconButton icon="plus" label="Vorschlag erhöhen" className="bg-white/[0.07]"
+                onClick={() => setDdp(d => d && { ...d, suggested: d.suggested + (ddp.unit === 'kg' ? 2.5 : 5) })} />
             </div>
-            <p className="text-[11px] text-white/40">Gilt automatisch für alle Trainingstage mit dieser Übung.</p>
+            <p className="text-[11px] text-white/60">Gilt für alle Trainingstage mit dieser Übung.</p>
             <div className="flex gap-2">
               <button className="btn-ghost flex-1" onClick={() => setDdp(null)}>Später</button>
-              <button className={cls('flex-1', ddp.direction === 'up' ? 'btn-accent' : 'btn-primary')} onClick={applyChange}>
-                {ddp.direction === 'up' ? 'Gewicht erhöhen ✓' : 'Gewicht reduzieren ✓'}
-              </button>
+              <AsyncButton className={cls('flex-1', ddp.direction === 'up' ? 'btn-accent' : 'btn-primary')} onClick={applyChange}>
+                {ddp.direction === 'up' ? 'Gewicht erhöhen' : 'Gewicht reduzieren'}
+              </AsyncButton>
             </div>
           </div>
         </Modal>
       )}
 
-      {/* Summary */}
+      {/* Zusammenfassung */}
       {summary && (
-        <Modal open onClose={finishAndGoHome} title="Workout abgeschlossen">
+        <Modal open onClose={finishAndGoHome} title="Training abgeschlossen">
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
-              <SumBox icon="⚡" v={`+${summary.xp}`} l="XP verdient" />
-              <SumBox icon="⭐" v={`Lvl ${summary.level}`} l="Level" />
-              <SumBox icon="🔥" v={`${summary.streak}`} l="Tage Streak" />
-              <SumBox icon="🏋️" v={`${Math.round(summary.volume).toLocaleString('de-DE')} kg`} l="Volumen" />
+              <SumBox icon="bolt" v={`+${summary.xp}`} l="XP verdient" />
+              <SumBox icon="medal" v={`Level ${summary.level}`} l="dein Level" />
+              <SumBox icon="flame" v={`${summary.streak}`} l="Tage Serie" />
+              <SumBox icon="dumbbell" v={`${fmtInt(summary.volume)} kg`} l="Volumen" />
             </div>
+            {summary.corrected && (
+              <p className="text-xs text-white/60">Das Training war länger offen – als Dauer zählt die Zeit bis zum letzten Satz.</p>
+            )}
             {summary.badges.length > 0 && (
               <div>
-                <p className="text-sm font-semibold text-white/60 mb-2">Neue Abzeichen 🏅</p>
+                <p className="eyebrow mb-2">Neue Abzeichen</p>
                 <div className="flex flex-wrap gap-2">
                   {summary.badges.map(b => (
                     <div key={b.code} className="bg-accent/15 border border-accent/30 rounded-xl px-3 py-2 text-sm animate-pop">
@@ -637,30 +717,28 @@ export default function WorkoutRun() {
               </div>
             )}
 
-            {/* Tagebuch-Abfrage */}
-            <div className="card bg-surface2 border-white/5">
-              <p className="font-semibold mb-2">📔 Wie war dein Training?</p>
+            <div className="rounded-2xl bg-surface2 p-4">
+              <p className="font-semibold mb-2">Wie war dein Training?</p>
               <div className="flex justify-between gap-1 mb-3">
                 {MOODS.map(m => (
-                  <button key={m.v} onClick={() => setMood(m.v)}
-                    className={cls('flex-1 flex flex-col items-center gap-0.5 py-2 rounded-xl transition active:scale-90',
+                  <button key={m.v} onClick={() => setMood(m.v)} aria-pressed={mood === m.v} aria-label={m.l}
+                    className={cls('flex-1 flex flex-col items-center gap-0.5 py-2 min-h-[56px] rounded-xl transition active:scale-90',
                       mood === m.v ? 'bg-primary/20 ring-2 ring-primary' : 'bg-white/5')}>
                     <span className="text-2xl">{m.e}</span>
-                    <span className="text-[10px] text-white/50">{m.l}</span>
+                    <span className="text-[10px] text-white/60">{m.l}</span>
                   </button>
                 ))}
               </div>
               <textarea className="input min-h-[64px]" value={diaryText} onChange={e => setDiaryText(e.target.value)}
-                placeholder="Notiz fürs Tagebuch (optional) – Gedanken, Schmerzen, Highlights…" />
-              <p className="text-[11px] text-white/35 mt-1">Wird mit Datum automatisch ins Tagebuch übernommen.</p>
+                placeholder="Notiz (optional) – Gedanken, Schmerzen, Highlights …" aria-label="Notiz zum Training" />
             </div>
 
             {summary.tip && (
-              <div className="card bg-primary/5 border-primary/15 text-sm text-white/80">💡 {summary.tip}</div>
+              <p className="text-sm text-white/80 flex gap-2"><Icon name="info" size={18} className="text-primary mt-0.5" /><span>{summary.tip}</span></p>
             )}
-            <button className="btn-primary w-full" onClick={finishAndGoHome}>
-              {mood || diaryText.trim() ? 'Speichern & zum Dashboard' : 'Zum Dashboard'}
-            </button>
+            <AsyncButton className="btn-primary w-full" onClick={finishAndGoHome} busyLabel="Speichern…">
+              {mood || diaryText.trim() ? 'Speichern und zur Startseite' : 'Zur Startseite'}
+            </AsyncButton>
           </div>
         </Modal>
       )}
@@ -670,10 +748,10 @@ export default function WorkoutRun() {
 
 function SumBox({ icon, v, l }: { icon: string; v: string; l: string }) {
   return (
-    <div className="card flex flex-col items-center py-3">
-      <span className="text-2xl">{icon}</span>
-      <span className="text-xl font-extrabold mt-1">{v}</span>
-      <span className="text-xs text-white/50">{l}</span>
+    <div className="rounded-2xl bg-surface2 flex flex-col items-center py-3">
+      <Icon name={icon} className="text-primary" />
+      <span className="num text-xl mt-1">{v}</span>
+      <span className="text-xs text-white/60">{l}</span>
     </div>
   )
 }
@@ -683,33 +761,29 @@ function LastHint({ row, unit }: { row: Row; unit: string }) {
   const lw = row.lastWeight
   const wTxt = lw != null ? `${fmtWeight(lw, unit)} × ` : ''
   if (row.reps == null) {
-    return <p className="text-[11px] mt-0.5 px-1 text-red-300/90">🎯 Letztes Mal {wTxt}{lr} – mindestens {lr} halten!</p>
+    return <p className="text-[11px] mt-1 px-1 text-white/60">Letztes Mal {wTxt}{lr} – mindestens {lr} halten</p>
   }
-  if (row.reps > lr) {
-    return <p className="text-[11px] mt-0.5 px-1 text-success">🔥 Sogar mehr als letztes Mal! ({lr} → {row.reps})</p>
-  }
-  if (row.reps === lr) {
-    return <p className="text-[11px] mt-0.5 px-1 text-success">✅ Rep-Range gehalten – stark! ({lr})</p>
-  }
-  return <p className="text-[11px] mt-0.5 px-1 text-red-300/90">🎯 Letztes Mal {wTxt}{lr} – noch {lr - row.reps} bis dahin</p>
+  if (row.reps > lr) return <p className="text-[11px] mt-1 px-1 text-success">Mehr als letztes Mal ({lr} → {row.reps})</p>
+  if (row.reps === lr) return <p className="text-[11px] mt-1 px-1 text-success">Gehalten ({lr})</p>
+  return <p className="text-[11px] mt-1 px-1 text-accent">Letztes Mal {wTxt}{lr} – noch {lr - row.reps} bis dahin</p>
 }
 
-function NumberStepper({ value, step, onChange, placeholder }:
-  { value: number | null; step: number; onChange: (v: number | null) => void; placeholder?: string }) {
-  const [draft, setDraft] = useState(value == null ? '' : String(value))
+function NumberStepper({ value, step, onChange, placeholder, label }:
+  { value: number | null; step: number; onChange: (v: number | null) => void; placeholder?: string; label: string }) {
+  const [draft, setDraft] = useState(numInput(value))
   const [focused, setFocused] = useState(false)
-  useEffect(() => { if (!focused) setDraft(value == null ? '' : String(value)) }, [value, focused])
+  useEffect(() => { if (!focused) setDraft(numInput(value)) }, [value, focused])
   return (
-    <div className="flex items-center bg-bg rounded-lg overflow-hidden border border-white/10">
-      <button className="px-2.5 py-2 text-white/50 active:bg-white/10 text-lg leading-none"
-        onClick={() => onChange(Math.max(0, Math.round(((value ?? 0) - step) * 100) / 100))}>−</button>
-      <input className="w-full bg-transparent text-center font-semibold outline-none py-2 text-[15px]"
-        type="text" inputMode="decimal" value={draft} placeholder={placeholder ?? '0'}
-        onFocus={() => setFocused(true)}
+    <div className="flex items-stretch bg-bg rounded-xl overflow-hidden border border-white/10 h-12">
+      <button className="w-10 shrink-0 grid place-items-center text-white/70 active:bg-white/10" aria-label={`${label} verringern`}
+        onClick={() => onChange(Math.max(0, Math.round(((value ?? 0) - step) * 100) / 100))}><Icon name="minus" size={18} /></button>
+      <input className="w-full min-w-0 bg-transparent text-center font-bold outline-none text-base tabular-nums"
+        type="text" inputMode="decimal" value={draft} placeholder={placeholder ?? '0'} aria-label={label}
+        onFocus={(e) => { setFocused(true); e.currentTarget.select() }}
         onBlur={() => { setFocused(false); onChange(parseNum(draft)) }}
         onChange={(e) => { setDraft(e.target.value); onChange(parseNum(e.target.value)) }} />
-      <button className="px-2.5 py-2 text-white/50 active:bg-white/10 text-lg leading-none"
-        onClick={() => onChange(Math.round(((value ?? 0) + step) * 100) / 100)}>+</button>
+      <button className="w-10 shrink-0 grid place-items-center text-white/70 active:bg-white/10" aria-label={`${label} erhöhen`}
+        onClick={() => onChange(Math.round(((value ?? 0) + step) * 100) / 100)}><Icon name="plus" size={18} /></button>
     </div>
   )
 }

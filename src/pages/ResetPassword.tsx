@@ -25,16 +25,16 @@ export default function ResetPassword() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-6 bg-gradient-to-b from-bg to-[#0e1530]">
+    <div className="min-h-screen flex flex-col items-center justify-center px-6">
       <div className="w-full max-w-sm animate-slideup">
         <h1 className="text-2xl font-extrabold tracking-tight text-center mb-6">Neues Passwort setzen</h1>
         {loading ? null : !session ? (
-          <div className="card text-sm text-white/70 space-y-3">
+          <div className="card text-sm text-white/80 space-y-3">
             <p>Dieser Link ist abgelaufen oder ungültig.</p>
             <button className="btn-primary w-full" onClick={() => nav('/login')}>Zur Anmeldung</button>
           </div>
         ) : done ? (
-          <div className="card text-sm text-green-300 bg-success/10">✓ Passwort geändert – du wirst weitergeleitet…</div>
+          <div className="card text-sm text-success bg-success/10">✓ Passwort geändert – du wirst weitergeleitet…</div>
         ) : (
           <form onSubmit={submit} className="card space-y-4">
             <div>
