@@ -116,6 +116,14 @@ input[type=number] { -moz-appearance: textfield; }
   animation: confetti 1.7s cubic-bezier(.2, .6, .4, 1) forwards;
 }
 
+/* „Bewegung reduzieren" am Gerät: große Bewegung aus (Sheets, Konfetti, Übergänge). Das Füllen
+   von Ringen und Balken bleibt – es ist klein, ortsfest und in der App eigens abschaltbar. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  *:not(.animate-fill):not(.ring-draw), *::before, *::after {
+    animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important;
+  }
+}
+/* Profil → Darstellung → Animationen aus: gar nichts bewegt sich */
+:root[data-anim='aus'] *, :root[data-anim='aus'] *::before, :root[data-anim='aus'] *::after {
+  animation-duration: 0.01ms !important; animation-delay: 0s !important; transition-duration: 0.01ms !important;
 }

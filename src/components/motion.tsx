@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { motionOn } from '../lib/theme'
 
 // Kurze, weiche Bewegung beim Aufbau einer Seite: Zahlen zählen hoch, Balken füllen sich.
-// Wer im System „Bewegung reduzieren" gewählt hat, sieht sofort den Endstand.
+// Im Profil unter Darstellung abschaltbar – dann steht sofort der Endstand da.
 
 const NUM = /\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?/g
-const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+const reduced = () => !motionOn()
 // gleiche Kurve und Dauer wie Ringe und Balken (index.css: --ease-out, --build)
 const ease = (t: number) => 1 - Math.pow(1 - t, 4)
 

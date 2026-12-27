@@ -7,12 +7,13 @@ import '@fontsource-variable/inter'
 import '@fontsource/sora/600.css'
 import '@fontsource/sora/700.css'
 import { AuthProvider } from './lib/auth'
-import { initLook } from './lib/theme'
+import { initLook, initMotion } from './lib/theme'
 import { ErrorBoundary, Toaster, ConfirmHost, toast } from './components/ui'
 import App from './App'
 import './index.css'
 
 initLook()
+initMotion()
 
 const queryClient = new QueryClient({
   defaultOptions: {

@@ -13,7 +13,7 @@ import { PageSkeleton, EmptyState, Modal } from '../components/ui'
 import { Icon, machineIcon } from '../components/icons'
 import CardioForm, { CardioEntryRow } from '../components/CardioForm'
 import { fmtDate, fmtDuration, fmtInt, cls } from '../lib/utils'
-import { C, chart } from '../lib/theme'
+import { C, chart, motionOn } from '../lib/theme'
 import { Num } from '../components/motion'
 
 // Ausdauer: Training starten/fortsetzen, Wochenbilanz, Progression pro Gerät
@@ -110,7 +110,7 @@ export default function Cardio() {
                   <XAxis dataKey="label" tick={chart.tick} tickLine={false} axisLine={false} />
                   <YAxis allowDecimals={false} tick={chart.tick} width={30} tickLine={false} axisLine={false} />
                   <Tooltip contentStyle={chart.tooltip} cursor={chart.cursor} />
-                  <Bar animationDuration={950} animationEasing="ease-out" dataKey="minutes" name="Minuten" fill={C.primary} radius={[5, 5, 0, 0]} />
+                  <Bar isAnimationActive={motionOn()} animationDuration={950} animationEasing="ease-out" dataKey="minutes" name="Minuten" fill={C.primary} radius={[5, 5, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -231,7 +231,7 @@ function MachineDetail({ machine, sessions, onClose, onEdit, onLive }: {
               <XAxis dataKey="date" tick={chart.tick} tickLine={false} axisLine={false} minTickGap={20} />
               <YAxis tick={chart.tick} width={40} domain={['auto', 'auto']} tickLine={false} axisLine={false} />
               <Tooltip contentStyle={chart.tooltip} />
-              <Line animationDuration={950} animationEasing="ease-out" type="monotone" dataKey="value" stroke={C.primary} strokeWidth={2.5} dot={{ r: 3, fill: C.primary, strokeWidth: 0 }} name={metricOptions.find(o => o.key === metric)?.label} />
+              <Line isAnimationActive={motionOn()} animationDuration={950} animationEasing="ease-out" type="monotone" dataKey="value" stroke={C.primary} strokeWidth={2.5} dot={{ r: 3, fill: C.primary, strokeWidth: 0 }} name={metricOptions.find(o => o.key === metric)?.label} />
             </LineChart>
           </ResponsiveContainer>
         ) : (

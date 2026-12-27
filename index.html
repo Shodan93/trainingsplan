@@ -15,6 +15,7 @@
       try {
         var l = localStorage.getItem('look')
         if (l) document.documentElement.setAttribute('data-look', l)
+        document.documentElement.setAttribute('data-anim', localStorage.getItem('anim') === 'aus' ? 'aus' : 'an')
       } catch (e) {}
     </script>
   </head>

@@ -80,3 +80,19 @@ export function niceAxis(values: number[], steps = 4): { domain: [number, number
   for (let v = lo; v <= hi + step / 1000; v += step) ticks.push(Math.round(v * 1000) / 1000)
   return { domain: [lo, hi], ticks }
 }
+
+// ---------- Animationen ----------
+// Ringe, Balken, Zahlen und Diagramme bauen sich beim Öffnen einer Seite auf. Das ist eine
+// eigene Einstellung der App (Standard: an) und hängt bewusst nicht an „Bewegung reduzieren"
+// des Geräts – dort schaltet sich nur die große Bewegung ab (Sheets, Konfetti).
+const ANIM_KEY = 'anim'
+export function motionOn() {
+  try { return localStorage.getItem(ANIM_KEY) !== 'aus' } catch { return true }
+}
+export function setMotion(on: boolean) {
+  try { localStorage.setItem(ANIM_KEY, on ? 'an' : 'aus') } catch { /* privater Modus */ }
+  document.documentElement.setAttribute('data-anim', on ? 'an' : 'aus')
+}
+export function initMotion() {
+  document.documentElement.setAttribute('data-anim', motionOn() ? 'an' : 'aus')
+}

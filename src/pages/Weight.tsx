@@ -18,7 +18,7 @@ import { openQuick } from '../lib/quick'
 import { PageSkeleton, Modal, ProgressBar, TopTabs, EmptyState, AsyncButton, IconButton, confirmDialog, toast } from '../components/ui'
 import { Icon } from '../components/icons'
 import { cls, fmtDate, fmtNum, parseNum, numInput } from '../lib/utils'
-import { C, chart } from '../lib/theme'
+import { C, chart, motionOn } from '../lib/theme'
 import { Num } from '../components/motion'
 
 const SEGMENTS = ['Übersicht', 'Verlauf', 'Statistik', 'BMI', 'Maße'] as const
@@ -158,8 +158,8 @@ function Overview({ points, settings, onGoal }:
               domain={[(min: number) => Math.floor(min - 0.5), (max: number) => Math.ceil(max + 0.5)]} />
             <Tooltip contentStyle={chart.tooltip} formatter={(v: number) => `${fmtNum(v)} kg`} />
             {goal != null && <ReferenceLine y={goal} stroke={C.success} strokeDasharray="4 4" />}
-            <Line animationDuration={950} animationEasing="ease-out" type="monotone" dataKey="Gewicht" stroke={C.ink(0.35)} strokeWidth={1.5} dot={false} />
-            <Line animationDuration={950} animationEasing="ease-out" type="monotone" dataKey="Trend" stroke={C.primary} strokeWidth={2.5} dot={false} />
+            <Line isAnimationActive={motionOn()} animationDuration={950} animationEasing="ease-out" type="monotone" dataKey="Gewicht" stroke={C.ink(0.35)} strokeWidth={1.5} dot={false} />
+            <Line isAnimationActive={motionOn()} animationDuration={950} animationEasing="ease-out" type="monotone" dataKey="Trend" stroke={C.primary} strokeWidth={2.5} dot={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>

@@ -17,7 +17,7 @@ import {
 import { Icon } from '../components/icons'
 import { fmtDate, fmtNum, levelProgress, isoWeekStart, cls, MOODS, moodEmoji, parseNum, numInput } from '../lib/utils'
 import { ensureNotifyPermission } from '../lib/notify'
-import { LOOKS, useLook } from '../lib/theme'
+import { LOOKS, useLook, motionOn, setMotion } from '../lib/theme'
 import { C } from '../lib/theme'
 
 const AVATARS = ['💪', '🏋️', '🔥', '🦾', '🏃', '🧗', '⚡', '🦁', '🐺', '🌟']
@@ -142,6 +142,7 @@ export default function Profile() {
 // Farbwelt wählen – gilt für dieses Gerät
 function LookCard() {
   const [look, setLook] = useLook()
+  const [anim, setAnim] = useState(motionOn)
   return (
     <div className="card space-y-3">
       <p className="font-bold text-sm">Darstellung</p>
@@ -158,6 +159,13 @@ function LookCard() {
             <span className="block text-[11px] text-white/60">{l.hint}</span>
           </button>
         ))}
+      </div>
+      <div className="flex items-center justify-between gap-3 pt-1">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold">Animationen</p>
+          <p className="text-xs text-white/60">Ringe und Balken füllen sich, Zahlen zählen hoch</p>
+        </div>
+        <Switch on={anim} onChange={v => { setMotion(v); setAnim(v) }} label="Animationen" />
       </div>
     </div>
   )
