@@ -91,7 +91,10 @@ function unlockBodyScroll() {
   if (bodyLocks === 0) document.body.style.overflow = ''
 }
 
-export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+// Mit `footer` bleibt der untere Bereich fest stehen (Daumenzone) und nur der Inhalt scrollt.
+export function Modal({ open, onClose, title, children, footer }: {
+  open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode
+}) {
   useEffect(() => {
     if (open) {
       lockBodyScroll()
@@ -99,6 +102,25 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
     }
   }, [open])
   if (!open) return null
+  if (footer) {
+    return (
+      <div className="fixed inset-0 !m-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+        <div role="dialog" aria-modal="true" aria-label={title}
+          className="bg-surface w-full sm:max-w-md sm:rounded-2xl rounded-t-3xl border-t sm:border border-white/10 max-h-[92vh] flex flex-col animate-slideup"
+          onClick={(e) => e.stopPropagation()}>
+          <div className="flex items-center justify-between gap-3 px-5 pt-5 pb-3 shrink-0">
+            <h3 className="text-lg font-bold font-display min-w-0">{title}</h3>
+            <IconButton icon="x" label="Schließen" onClick={onClose} className="-mr-2 -mt-1" />
+          </div>
+          <div className="px-5 pb-4 overflow-y-auto overscroll-contain min-h-0 flex-1">{children}</div>
+          <div className="px-5 pt-3 border-t border-white/10 shrink-0 bg-surface sm:rounded-b-2xl"
+            style={{ paddingBottom: 'calc(0.875rem + env(safe-area-inset-bottom))' }} data-testid="sheet-fuss">
+            {footer}
+          </div>
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="fixed inset-0 !m-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
       <div

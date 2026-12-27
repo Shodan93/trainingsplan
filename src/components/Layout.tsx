@@ -53,7 +53,8 @@ function RunningBar({ pathname }: { pathname: string }) {
   const { data: open } = useOpenSession()
   const nav = useNavigate()
   const live = pathname === '/ausdauer/live' ? null : loadLive()
-  const strength = open && !pathname.startsWith('/workout/run') ? open : null
+  // Auf der Trainingsseite steht schon ein eigener Fortsetzen-Knopf – dort keine zweite Leiste
+  const strength = open && !pathname.startsWith('/workout/run') && pathname !== '/workout' ? open : null
   useTick(!!strength || !!live)
   if (!strength && !live) return null
   const sec = strength ? Math.max(0, Math.floor((Date.now() - new Date(strength.started_at).getTime()) / 1000)) : elapsedSec(live!)

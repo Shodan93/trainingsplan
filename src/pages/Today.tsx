@@ -14,7 +14,7 @@ import { toPoints, currentTrend, slopePerDay } from '../lib/health'
 import { computeTargets } from '../lib/targets'
 import { weekReview } from '../lib/review'
 import { isStale } from '../lib/session'
-import { entryName } from '../lib/nutrition'
+import { entryName, trackedDays } from '../lib/nutrition'
 import { openQuick } from '../lib/quick'
 import { usePendingRows } from '../lib/sync'
 import { useOpenSession } from '../components/Layout'
@@ -109,8 +109,10 @@ export default function Today() {
     const since = Date.now() - 7 * 86400000
     const workouts7 = data.sessions.filter(s => new Date(s.completed_at ?? s.started_at).getTime() >= since).length
       + data.cardio.filter(c => new Date(c.performed_at).getTime() >= since).length
+    // vorab geplante Mahlzeiten allein machen keinen getrackten Tag
+    const tracked = trackedDays(logs, today)
     return weekReview({
-      today, logs, kcalTarget: target, proteinTarget: macros?.protein ?? null, goal: data.settings?.goal_type ?? null,
+      today, logs: logs.filter(l => tracked.has(l.day)), kcalTarget: target, proteinTarget: macros?.protein ?? null, goal: data.settings?.goal_type ?? null,
       workouts7, workoutTarget: week?.target_workouts ?? (days.length || 4), weightPerWeek: perWeek
     })
   }, [data, logs, target, macros, week, days.length, perWeek, today])

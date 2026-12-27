@@ -13,7 +13,7 @@ import {
   OffProduct, AiEstimate, recommendedGoalWeight, MacroTargets
 } from '../lib/health'
 import { computeTargets } from '../lib/targets'
-import { rescaleEntry, rescaleByAmount, entryName } from '../lib/nutrition'
+import { rescaleEntry, rescaleByAmount, entryName, plannedIds, dayStatus } from '../lib/nutrition'
 import { usePendingRows } from '../lib/sync'
 import { fileToBase64Jpeg } from '../lib/image'
 import {
@@ -96,6 +96,7 @@ export default function Calories() {
   const pending = usePendingRows<CalorieLog>('calorie_logs')
   const settings = data?.settings ?? null
   const logs = useMemo(() => [...pending, ...(data?.logs ?? [])], [pending, data])
+  const plannedAll = useMemo(() => plannedIds(logs), [logs])
   const meals = data?.meals ?? []
   const { breakdown, target, macros } = useMemo(
     () => computeTargets(settings, data?.load ?? null, data?.currentWeight ?? null), [settings, data])
@@ -251,7 +252,7 @@ export default function Calories() {
         <EditEntry entry={editEntry} onClose={() => setEditEntry(null)} onChanged={() => { setEditEntry(null); refresh() }} />
       )}
       {dayDetail && (
-        <DayDetail day={dayDetail} logs={logs.filter(l => l.day === dayDetail)} target={target} macros={macros}
+        <DayDetail day={dayDetail} logs={logs.filter(l => l.day === dayDetail)} planned={plannedAll} target={target} macros={macros}
           onClose={() => setDayDetail(null)}
           onAdd={() => { setDayDetail(null); openSheet(dayDetail) }}
           onEdit={l => { setDayDetail(null); setEditEntry(l) }} />
@@ -261,7 +262,7 @@ export default function Calories() {
 }
 
 // ---------- Bausteine ----------
-function EntryRow({ l, onClick }: { l: CalorieLog; onClick?: () => void }) {
+function EntryRow({ l, onClick, planned }: { l: CalorieLog; onClick?: () => void; planned?: boolean }) {
   return (
     <button onClick={onClick} className="w-full min-h-[56px] flex items-center justify-between py-2 text-left gap-3">
       <div className="flex items-center gap-3 min-w-0">
@@ -269,7 +270,10 @@ function EntryRow({ l, onClick }: { l: CalorieLog; onClick?: () => void }) {
           ? <img src={l.image_url} alt="" className="w-10 h-10 rounded-xl object-cover bg-white/5 shrink-0" />
           : <span className="w-10 h-10 rounded-xl bg-white/[0.06] grid place-items-center text-white/60 shrink-0"><Icon name={SOURCE_ICON[l.source] ?? 'flame'} size={18} /></span>}
         <div className="min-w-0">
-          <p className="text-sm font-semibold truncate">{entryName(l) || 'Eintrag'}</p>
+          <p className="text-sm font-semibold truncate flex items-center gap-1.5">
+            <span className="truncate">{entryName(l) || 'Eintrag'}</span>
+            {planned && <span className="chip border border-dashed border-white/40 text-white/60 shrink-0">geplant</span>}
+          </p>
           <p className="text-xs text-white/60 truncate">
             {new Date(l.logged_at).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}
             {l.amount_g ? ` · ${l.amount_g} g` : ''}
@@ -364,9 +368,10 @@ function CalendarView({ logs, target, onDay }:
   const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1) })
   const today = todayISO()
 
-  const totals = useMemo(() => {
-    const m = new Map<string, number>()
-    logs.forEach(l => m.set(l.day, (m.get(l.day) ?? 0) + Number(l.kcal)))
+  const planned = useMemo(() => plannedIds(logs), [logs])
+  const byDay = useMemo(() => {
+    const m = new Map<string, CalorieLog[]>()
+    logs.forEach(l => { const list = m.get(l.day); if (list) list.push(l); else m.set(l.day, [l]) })
     return m
   }, [logs])
 
@@ -378,6 +383,17 @@ function CalendarView({ logs, target, onDay }:
     for (let d = 1; d <= dim; d++) out.push(localDateISO(new Date(y, mo, d)))
     return out
   }, [month])
+
+  const monthStats = useMemo(() => {
+    let past = 0, tracked = 0, plannedDays = 0
+    for (const day of cells) {
+      if (!day) continue
+      const st = dayStatus(day, byDay.get(day) ?? [], planned, today, target)
+      if (day <= today) { past++; if (st === 'ziel' || st === 'drueber') tracked++ }
+      else if (st === 'geplant') plannedDays++
+    }
+    return { past, tracked, planned: plannedDays }
+  }, [cells, byDay, planned, today, target])
 
   const monthLabel = month.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' })
   const shift = (n: number) => setMonth(m => new Date(m.getFullYear(), m.getMonth() + n, 1))
@@ -396,19 +412,25 @@ function CalendarView({ logs, target, onDay }:
         <div className="grid grid-cols-7 gap-1">
           {cells.map((day, i) => {
             if (!day) return <span key={`x${i}`} />
-            const kcal = totals.get(day)
-            const future = day > today
-            const tone = kcal == null ? 'bg-white/[0.04]'
-              : future ? 'bg-primary/15 text-primary'
-              : target != null && kcal > target ? 'bg-danger/15 text-danger'
-              : 'bg-success/15 text-success'
+            const dayLogs = byDay.get(day) ?? []
+            const kcal = Math.round(dayLogs.reduce((a, l) => a + Number(l.kcal), 0))
+            const st = dayStatus(day, dayLogs, planned, today, target)
+            const tone = st === 'ziel' ? 'bg-success/15 text-success'
+              : st === 'drueber' ? 'bg-danger/15 text-danger'
+              : st === 'geplant' ? 'border border-dashed border-white/35 text-white/70'
+              : st === 'offen' ? 'bg-white/[0.05] text-white/40'
+              : 'text-white/35'
+            const say = st === 'ziel' ? `${kcal} kcal, im Ziel` : st === 'drueber' ? `${kcal} kcal, über dem Ziel`
+              : st === 'geplant' ? `${kcal} kcal geplant` : st === 'offen' ? 'nicht getrackt' : 'kein Eintrag'
             return (
-              <button key={day} onClick={() => onDay(day)}
-                aria-label={`${fmtDate(day)}${kcal != null ? `, ${Math.round(kcal)} kcal` : ', kein Eintrag'}`}
+              <button key={day} onClick={() => onDay(day)} data-status={st}
+                aria-label={`${fmtDate(day)}, ${say}`}
                 className={cls('rounded-xl min-h-[46px] flex flex-col items-center justify-center gap-0.5 active:scale-95 transition', tone,
                   day === today && 'ring-2 ring-primary')}>
-                <span className={cls('text-sm font-bold', kcal == null && 'text-white/70')}>{Number(day.slice(8))}</span>
-                <span className="text-[10px] leading-none tabular-nums">{kcal != null ? Math.round(kcal) : '·'}</span>
+                <span className="text-sm font-bold">{Number(day.slice(8))}</span>
+                <span className="text-[10px] leading-none tabular-nums">
+                  {st === 'ziel' || st === 'drueber' || st === 'geplant' ? kcal : st === 'offen' ? '–' : '·'}
+                </span>
               </button>
             )
           })}
@@ -416,19 +438,26 @@ function CalendarView({ logs, target, onDay }:
         <p className="text-[11px] text-white/60 mt-2.5 px-1 flex flex-wrap gap-x-3 gap-y-1">
           <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-success/40" /> im Ziel</span>
           <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-danger/40" /> darüber</span>
-          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-primary/40" /> geplant</span>
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded bg-white/15" /> nicht getrackt</span>
+          <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded border border-dashed border-white/50" /> geplant</span>
         </p>
       </div>
+      <p className="text-xs text-white/60 px-1" data-testid="kalender-bilanz">
+        {monthStats.past > 0 ? `Getrackt an ${monthStats.tracked} von ${monthStats.past} Tagen` : 'Dieser Monat liegt noch vor dir'}
+        {monthStats.planned > 0 && ` · ${monthStats.planned} Tage vorgeplant`}
+        . Vorab eingetragene Mahlzeiten zählen erst, wenn am selben Tag etwas dazukommt.
+      </p>
     </div>
   )
 }
 
-function DayDetail({ day, logs, target, macros, onClose, onAdd, onEdit }: {
-  day: string; logs: CalorieLog[]; target: number | null; macros: MacroTargets | null
+function DayDetail({ day, logs, planned, target, macros, onClose, onAdd, onEdit }: {
+  day: string; logs: CalorieLog[]; planned: Set<string>; target: number | null; macros: MacroTargets | null
   onClose: () => void; onAdd: () => void; onEdit: (l: CalorieLog) => void
 }) {
   const total = sum(logs.map(l => l.kcal))
   const future = day > todayISO()
+  const untracked = !future && !logs.some(l => !planned.has(l.id))
   return (
     <Modal open onClose={onClose} title={new Date(day + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}>
       <div className="space-y-3">
@@ -436,10 +465,16 @@ function DayDetail({ day, logs, target, macros, onClose, onAdd, onEdit }: {
           <p className="num text-2xl"><Num>{fmtInt(total)}</Num> <span className="text-sm font-semibold text-white/60">kcal{future ? ' geplant' : ''}</span></p>
           {target != null && <p className={cls('text-sm font-semibold', total > target ? 'text-danger' : 'text-success')}>Ziel {fmtInt(target)}</p>}
         </div>
+        {untracked && logs.length > 0 && (
+          <p className="text-sm text-white/70 rounded-xl bg-white/[0.06] p-2.5 flex gap-2">
+            <Icon name="info" size={18} className="text-white/50 shrink-0 mt-0.5" />
+            <span><b>Nicht getrackt</b> – an diesem Tag stehen nur vorab geplante Einträge.</span>
+          </p>
+        )}
         <MacroBars logs={logs} targets={macros} />
         <div className="divide-y divide-white/[0.06]">
           {!logs.length && <p className="text-sm text-white/60 py-2">Keine Einträge{future ? ' – plane hier Mahlzeiten voraus' : ''}.</p>}
-          {logs.map(l => <EntryRow key={l.id} l={l} onClick={() => onEdit(l)} />)}
+          {logs.map(l => <EntryRow key={l.id} l={l} planned={planned.has(l.id)} onClick={() => onEdit(l)} />)}
         </div>
         <button className="btn-primary w-full" onClick={onAdd}><Icon name="plus" size={18} /> Eintrag für diesen Tag</button>
       </div>

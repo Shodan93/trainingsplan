@@ -63,15 +63,45 @@ function Sheet({ wanted }: { wanted: QuickTab | null }) {
   const refresh = () => ['quick', 'calories', 'weight', 'today'].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
   const go = (to: string) => { closeQuick(); nav(to) }
 
-  return (
-    <Modal open onClose={closeQuick} title="Eintragen">
-      <div className="space-y-4">
-        <TopTabs items={TABS} value={tab} onChange={setTab} />
-        {tab === 'Gewicht'
-          ? <WeightPane uid={uid} last={last} todayEntry={todayEntry} onDone={() => { refresh(); closeQuick() }} />
-          : <CaloriePane uid={uid} logs={logs} meals={data?.meals ?? []} today={today} loading={!data}
-              onDone={() => { refresh(); closeQuick() }} go={go} />}
+  const ACTIONS = [
+    { icon: 'scan', label: 'Scannen', to: '/kalorien?add=scan' },
+    { icon: 'search', label: 'Suchen', to: '/kalorien?add=search' },
+    { icon: 'spark', label: 'AI', to: '/kalorien?add=ai' },
+    { icon: 'food', label: 'Mahlzeit', to: '/kalorien?add=meals' }
+  ]
+  // Fester Fuß in Daumenhöhe: die vier Eintrags-Wege und der Wechsel Kalorien ⇄ Gewicht
+  const footer = (
+    <div className="space-y-2.5">
+      {tab === 'Kalorien' && (
+        <div className="grid grid-cols-4 gap-1.5">
+          {ACTIONS.map(a => (
+            <button key={a.label} onClick={() => go(a.to)}
+              className="min-h-[54px] rounded-xl bg-white/[0.07] border border-white/10 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold text-white/85 active:scale-95 transition">
+              <Icon name={a.icon} size={20} className="text-primary" />
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div role="tablist" aria-label="Was möchtest du eintragen?" className="grid grid-cols-2 gap-1.5 rounded-2xl bg-white/[0.07] p-1.5">
+        {([['Kalorien', 'flame'], ['Gewicht', 'scale']] as const).map(([t, icon]) => (
+          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+            className={cls('min-h-[50px] rounded-xl flex items-center justify-center gap-2 font-bold transition active:scale-[0.98]',
+              tab === t ? 'bg-primary text-on-primary shadow-lg' : 'text-white/75')}>
+            <Icon name={icon} size={20} strokeWidth={tab === t ? 2.4 : 2} />
+            {t}
+          </button>
+        ))}
       </div>
+    </div>
+  )
+
+  return (
+    <Modal open onClose={closeQuick} title={tab === 'Gewicht' ? 'Gewicht eintragen' : 'Kalorien eintragen'} footer={footer}>
+      {tab === 'Gewicht'
+        ? <WeightPane uid={uid} last={last} todayEntry={todayEntry} onDone={() => { refresh(); closeQuick() }} />
+        : <CaloriePane uid={uid} logs={logs} meals={data?.meals ?? []} today={today} loading={!data}
+            onDone={() => { refresh(); closeQuick() }} go={go} />}
     </Modal>
   )
 }
@@ -172,21 +202,6 @@ function CaloriePane({ uid, logs, meals, today, loading, onDone, go }: {
 
   return (
     <div className="space-y-4">
-      {/* Die vier Wege stehen ganz oben – immer sichtbar, egal wie lang die Vorschläge sind */}
-      <div className="grid grid-cols-4 gap-1.5">
-        {[
-          { icon: 'scan', label: 'Scannen', to: '/kalorien?add=scan' },
-          { icon: 'search', label: 'Suchen', to: '/kalorien?add=search' },
-          { icon: 'spark', label: 'AI', to: '/kalorien?add=ai' },
-          { icon: 'food', label: 'Mahlzeit', to: '/kalorien?add=meals' }
-        ].map(a => (
-          <button key={a.label} onClick={() => go(a.to)}
-            className={cls('min-h-[56px] rounded-xl border border-white/10 flex flex-col items-center justify-center gap-1 text-[11px] font-semibold text-white/80 active:scale-95 transition')}>
-            <Icon name={a.icon} size={20} className="text-primary" />
-            {a.label}
-          </button>
-        ))}
-      </div>
       <div className="grid grid-cols-[7.5rem_1fr] gap-2">
         <div>
           <label className="label" htmlFor="q-kcal">Kalorien</label>

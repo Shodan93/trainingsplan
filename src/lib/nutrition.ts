@@ -68,3 +68,66 @@ export function rescaleByAmount(l: CalorieLog, newAmount: number): Partial<Calor
     fat_g: l.fat_g != null ? r1(Number(l.fat_g) * f) : null
   }
 }
+
+// ---------- Geplant oder getrackt? ----------
+// Ein Eintrag gilt als „geplant" (vorab eingetragen), wenn er vor seinem Tag angelegt wurde
+// oder zu einer Serie gehört, die in einem Rutsch für viele Tage angelegt wurde – etwa ein
+// festes Frühstück für die nächsten Wochen. Solche Einträge allein machen einen Tag nicht
+// zu einem getrackten Tag.
+const SERIES_GAP_MS = 10 * 60_000   // innerhalb dieser Spanne angelegt = ein Rutsch
+const SERIES_MIN_DAYS = 4
+
+const localDay = (iso: string) => {
+  const d = new Date(iso)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+type PlanLog = Pick<CalorieLog, 'id' | 'day' | 'logged_at' | 'label' | 'product_name'>
+
+export function plannedIds(logs: PlanLog[]): Set<string> {
+  const planned = new Set<string>()
+  const byName = new Map<string, PlanLog[]>()
+  for (const l of logs) {
+    if (localDay(l.logged_at) < l.day) planned.add(l.id)
+    const name = entryName(l).toLowerCase()
+    if (!name) continue
+    const list = byName.get(name)
+    if (list) list.push(l); else byName.set(name, [l])
+  }
+  // Serien: gleicher Name, kurz nacheinander angelegt, für mindestens vier verschiedene Tage
+  for (const list of byName.values()) {
+    if (list.length < SERIES_MIN_DAYS) continue
+    const sorted = [...list].sort((a, b) => a.logged_at.localeCompare(b.logged_at))
+    let run: PlanLog[] = []
+    const close = () => {
+      if (new Set(run.map(r => r.day)).size >= SERIES_MIN_DAYS) run.forEach(r => planned.add(r.id))
+      run = []
+    }
+    for (const l of sorted) {
+      const prev = run[run.length - 1]
+      if (prev && new Date(l.logged_at).getTime() - new Date(prev.logged_at).getTime() > SERIES_GAP_MS) close()
+      run.push(l)
+    }
+    close()
+  }
+  return planned
+}
+
+export type DayStatus = 'leer' | 'geplant' | 'offen' | 'ziel' | 'drueber'
+
+// Zustand eines Kalendertags: Zukunft ist „geplant" oder leer; Vergangenheit und heute sind
+// nur dann im Ziel/darüber, wenn wirklich etwas getrackt wurde – sonst „offen" (nicht getrackt).
+export function dayStatus(day: string, dayLogs: Pick<CalorieLog, 'id' | 'kcal'>[], planned: Set<string>,
+  today: string, target: number | null): DayStatus {
+  if (day > today) return dayLogs.length ? 'geplant' : 'leer'
+  if (!dayLogs.some(l => !planned.has(l.id))) return 'offen'
+  const total = dayLogs.reduce((a, l) => a + (Number(l.kcal) || 0), 0)
+  return target != null && total > target ? 'drueber' : 'ziel'
+}
+
+// Tage (bis einschließlich heute), an denen wirklich etwas getrackt wurde
+export function trackedDays(logs: PlanLog[], today: string, planned = plannedIds(logs)): Set<string> {
+  const days = new Set<string>()
+  for (const l of logs) if (l.day <= today && !planned.has(l.id)) days.add(l.day)
+  return days
+}
