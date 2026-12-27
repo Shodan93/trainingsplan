@@ -96,6 +96,18 @@ input[type=number] { -moz-appearance: textfield; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: rgb(var(--c-ink) / 0.15); border-radius: 8px; }
 
+/* Konfetti im Erfolgs-Banner: fällt einmal und verschwindet */
+@keyframes confetti {
+  0% { transform: translate3d(0, -12px, 0) rotate(0deg); opacity: 0; }
+  12% { opacity: 1; }
+  100% { transform: translate3d(var(--dx, 0px), 130px, 0) rotate(var(--rot, 360deg)); opacity: 0; }
+}
+.confetti { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.confetti i {
+  position: absolute; top: 0; width: 6px; height: 10px; border-radius: 2px; opacity: 0;
+  animation: confetti 1.7s cubic-bezier(.2, .6, .4, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

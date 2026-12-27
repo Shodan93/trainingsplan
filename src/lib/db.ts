@@ -402,6 +402,25 @@ export async function setWeeklyTargetCount(uid: string, weekStart: string, targe
   const { error } = await supabase.from('weekly_targets').update({ target_workouts: target }).eq('user_id', uid).eq('week_start', weekStart)
   check(error)
 }
+// Alle Wochenziele ab einer Woche (für die Wochen-Serie)
+export async function getWeeklyTargets(uid: string, sinceWeekStart: string): Promise<WeeklyTarget[]> {
+  const { data } = await supabase.from('weekly_targets').select('*')
+    .eq('user_id', uid).gte('week_start', sinceWeekStart).order('week_start', { ascending: false }).limit(200)
+  return (data ?? []) as WeeklyTarget[]
+}
+// Abschlusszeiten der Trainings seit einem Zeitpunkt (für die Wochen-Serie)
+export async function getCompletedSessionTimes(uid: string, sinceISO: string): Promise<string[]> {
+  const { data } = await supabase.from('workout_sessions').select('completed_at')
+    .eq('user_id', uid).not('completed_at', 'is', null).gte('completed_at', sinceISO)
+    .order('completed_at', { ascending: false }).limit(1000)
+  return ((data ?? []) as { completed_at: string }[]).map(r => r.completed_at)
+}
+// Messzeitpunkte der Gewichtseinträge (für die Wiege-Serie)
+export async function getWeighTimes(uid: string, limit = 800): Promise<string[]> {
+  const { data } = await supabase.from('weight_logs').select('measured_at')
+    .eq('user_id', uid).order('measured_at', { ascending: false }).limit(limit)
+  return ((data ?? []) as { measured_at: string }[]).map(r => r.measured_at)
+}
 export async function getBadges(): Promise<Badge[]> {
   const { data } = await supabase.from('badges').select('*').order('sort_order')
   return (data ?? []) as Badge[]

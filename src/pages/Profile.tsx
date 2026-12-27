@@ -28,7 +28,8 @@ export default function Profile() {
   const { profile, signOut, refreshProfile, session, updatePassword } = useAuth()
   const nav = useNavigate()
   const qc = useQueryClient()
-  const [tab, setTab] = useState<Tab>('Einstellungen')
+  // Direktsprung von der Startseite: /profile?tab=erfolge
+  const [tab, setTab] = useState<Tab>(() => new URLSearchParams(window.location.search).get('tab') === 'erfolge' ? 'Erfolge' : 'Einstellungen')
   const [stats, setStats] = useState<UserStats | null>(null)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [badges, setBadges] = useState<Badge[]>([])

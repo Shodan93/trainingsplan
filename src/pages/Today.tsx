@@ -4,10 +4,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '../lib/auth'
 import {
   getStats, getActivePlan, getDays, tipOfTheDay, getWeeklyTarget, ensureWeeklyTarget, getPartners,
-  deleteSession, countCompletedSessionsInWeek, getDeloadInfo, startSession, getSettings, trainingLoad,
-  getWeightLogs, getCalorieLogs, getSessions, getCardioSessions
+  deleteSession, getDeloadInfo, startSession, getSettings, trainingLoad,
+  getWeightLogs, getCalorieLogs, getSessions, getCardioSessions, getBadges, getUserBadges
 } from '../lib/db'
-import { UserStats, Profile, CalorieLog, WeightLog } from '../lib/types'
+import { UserStats, Profile, CalorieLog, WeightLog, Badge } from '../lib/types'
+import { loadStreakSource, weekStreakFrom, weighStreakFrom } from '../lib/streakData'
+import { StreakCard, Celebration, buildWins } from '../components/Streaks'
 import { toPoints, currentTrend, slopePerDay } from '../lib/health'
 import { computeTargets } from '../lib/targets'
 import { weekReview } from '../lib/review'
@@ -44,17 +46,19 @@ export default function Today() {
       const uid = profile!.id
       const ws = isoWeekStart()
       const since = localDateISO(new Date(Date.now() - 8 * 86400000))
-      const [stats, plan, tip, partners, deload, settings, load, weights, logs, sessions, cardio] = await Promise.all([
+      const [stats, plan, tip, partners, deload, settings, load, weights, logs, sessions, cardio, streakSrc, badges, earned] = await Promise.all([
         getStats(uid), getActivePlan(uid), tipOfTheDay(), getPartners(uid), getDeloadInfo(uid), getSettings(uid),
-        trainingLoad(uid), getWeightLogs(uid, 90), getCalorieLogs(uid, since), getSessions(uid, 15), getCardioSessions(uid, 15)
+        trainingLoad(uid), getWeightLogs(uid, 800), getCalorieLogs(uid, since), getSessions(uid, 15), getCardioSessions(uid, 15),
+        loadStreakSource(uid), getBadges(), getUserBadges(uid)
       ])
       const days = plan ? await getDays(plan.id) : []
       // Standard-Wochenziel = Anzahl der Plan-Tage (im Profil anpassbar)
       await ensureWeeklyTarget(uid, ws, days.length || 4)
-      const [week, weekDone] = await Promise.all([getWeeklyTarget(uid, ws), countCompletedSessionsInWeek(uid, ws)])
+      const week = await getWeeklyTarget(uid, ws)
+      if (week) streakSrc.targets[ws] = week.target_workouts
       const anchor = deload.lastDeload ?? deload.firstSession
       const deloadDue = !!anchor && (Date.now() - new Date(anchor).getTime()) > 42 * 86400000
-      return { stats, plan, days, tip, partners, week, weekDone, deloadDue, settings, load, weights, logs, sessions, cardio }
+      return { stats, plan, days, tip, partners, week, deloadDue, settings, load, weights, logs, sessions, cardio, streakSrc, badges, earned }
     }
   })
 
@@ -83,7 +87,20 @@ export default function Today() {
   const todayWd = WD[new Date().getDay()]
   const suggestedDay = useMemo(() => days.find(d => d.weekday === todayWd) ?? null, [days, todayWd])
   const week = data?.week ?? null
-  const weekDone = data?.weekDone ?? 0
+
+  // Serien: tägliches Wiegen und durchgezogene Trainingswochen
+  const weigh = useMemo(() => weighStreakFrom(weights.map(w => w.measured_at), today), [weights, today])
+  const weeks = useMemo(
+    () => weekStreakFrom(data?.streakSrc ?? { sessionTimes: [], targets: {} }, week?.target_workouts ?? (days.length || 4), today),
+    [data, week, days.length, today])
+  const earnedBadges = useMemo(() => {
+    const byCode = new Map((data?.badges ?? []).map(b => [b.code, b]))
+    return [...(data?.earned ?? [])].sort((a, b) => b.earned_at.localeCompare(a.earned_at))
+      .map(e => ({ badge: byCode.get(e.badge_code), at: e.earned_at })).filter(e => e.badge) as { badge: Badge; at: string }[]
+  }, [data])
+  const wins = useMemo(() => buildWins({
+    today, weigh, weeks, badgesToday: earnedBadges.filter(e => localDateISO(new Date(e.at)) === today).map(e => e.badge)
+  }), [today, weigh, weeks, earnedBadges])
   const stale = !!openSession && isStale(openSession.started_at)
 
   const review = useMemo(() => {
@@ -116,7 +133,6 @@ export default function Today() {
   }
 
   if (isLoading || !data) return <PageSkeleton rows={5} />
-  const stats = data.stats
 
   return (
     <div className="space-y-4 py-2">
@@ -130,6 +146,9 @@ export default function Today() {
           {profile?.avatar_emoji || <Icon name="user" />}
         </button>
       </header>
+
+      {/* Heute erreicht: Serien-Meilensteine, Wochenziel, neue Abzeichen */}
+      <Celebration wins={wins} />
 
       {/* Vergessenes Training: nachfragen statt stiller Riesendauer */}
       {openSession && stale && (
@@ -175,6 +194,11 @@ export default function Today() {
           </button>
         )}
       </div>
+
+      {/* Serien: Wiegen und Trainingswochen */}
+      <StreakCard weigh={weigh} weeks={weeks}
+        onWeigh={() => weigh.doneToday ? nav('/gewicht') : openQuick('Gewicht')}
+        onTrain={() => nav(openSession ? `/workout/run/${openSession.id}` : '/workout')} />
 
       {/* Kalorien & Gewicht */}
       <div className="grid grid-cols-2 gap-3">
@@ -242,42 +266,40 @@ export default function Today() {
         </button>
       )}
 
-      {/* Woche: Ziel, Serie und eine Empfehlung */}
-      <div className="card">
-        <div className="grid grid-cols-2 gap-4 items-center">
-          <div>
-            <div className="flex items-baseline justify-between mb-1.5">
-              <p className="eyebrow">Wochenziel</p>
-              <p className={cls('text-sm font-bold tabular-nums', week && weekDone >= week.target_workouts ? 'text-success' : 'text-white/80')}>
-                {weekDone}/{week?.target_workouts ?? 4}
-              </p>
-            </div>
-            <ProgressBar pct={week && week.target_workouts > 0 ? (weekDone / week.target_workouts) * 100 : 0} color={C.success} />
+      {/* Rückblick mit einer Empfehlung */}
+      {review && (
+        <div className="card">
+          <p className="eyebrow mb-1.5">Rückblick · letzte 7 Tage</p>
+          <div className="grid grid-cols-3 gap-2 text-center mb-2.5">
+            <Mini value={`${review.workouts}/${review.workoutTarget}`} label="Trainings" />
+            <Mini value={review.avgKcal != null ? fmtInt(review.avgKcal) : '–'} label={`Ø kcal · ${review.daysLogged}/7 Tage`} />
+            <Mini value={review.weightPerWeek != null ? `${review.weightPerWeek > 0 ? '+' : ''}${fmtNum(review.weightPerWeek)}` : '–'} label="kg/Woche" />
           </div>
-          <div className="flex items-center gap-2.5">
-            <Icon name="flame" className="text-accent" />
-            <div>
-              <p className="num text-xl leading-none">{stats?.current_streak ?? 0} <span className="text-xs font-semibold text-white/60">Tage</span></p>
-              <p className="text-[11px] text-white/60 mt-0.5">Serie · Bestwert {stats?.longest_streak ?? 0}</p>
-            </div>
-          </div>
+          <p className={cls('text-sm leading-relaxed flex gap-2',
+            review.tone === 'good' ? 'text-success' : review.tone === 'warn' ? 'text-accent' : 'text-white/75')}>
+            <Icon name={review.tone === 'good' ? 'check' : review.tone === 'warn' ? 'target' : 'info'} size={18} className="mt-0.5" />
+            <span>{review.tip}</span>
+          </p>
         </div>
-        {review && (
-          <div className="mt-4 pt-3 border-t border-white/[0.07]">
-            <p className="eyebrow mb-1.5">Rückblick · letzte 7 Tage</p>
-            <div className="grid grid-cols-3 gap-2 text-center mb-2.5">
-              <Mini value={`${review.workouts}/${review.workoutTarget}`} label="Trainings" />
-              <Mini value={review.avgKcal != null ? fmtInt(review.avgKcal) : '–'} label={`Ø kcal · ${review.daysLogged}/7 Tage`} />
-              <Mini value={review.weightPerWeek != null ? `${review.weightPerWeek > 0 ? '+' : ''}${fmtNum(review.weightPerWeek)}` : '–'} label="kg/Woche" />
+      )}
+
+      {/* Abzeichen: die zuletzt verdienten auf einen Blick */}
+      {earnedBadges.length > 0 && (
+        <button className="card w-full text-left flex items-center gap-3 active:scale-[0.99] transition" onClick={() => nav('/profile?tab=erfolge')}
+          aria-label={`Abzeichen: ${earnedBadges.length} von ${data.badges.length} verdient`}>
+          <div className="min-w-0 flex-1">
+            <p className="eyebrow">Abzeichen · {earnedBadges.length} von {data.badges.length}</p>
+            <div className="flex gap-2 mt-2">
+              {earnedBadges.slice(0, 6).map(e => (
+                <span key={e.badge.code} title={e.badge.name}
+                  className="w-10 h-10 rounded-full bg-accent/15 border border-accent/30 grid place-items-center text-lg">{e.badge.icon}</span>
+              ))}
             </div>
-            <p className={cls('text-sm leading-relaxed flex gap-2',
-              review.tone === 'good' ? 'text-success' : review.tone === 'warn' ? 'text-accent' : 'text-white/75')}>
-              <Icon name={review.tone === 'good' ? 'check' : review.tone === 'warn' ? 'target' : 'info'} size={18} className="mt-0.5" />
-              <span>{review.tip}</span>
-            </p>
+            <p className="text-xs text-white/60 mt-2 truncate">Zuletzt: {earnedBadges[0].badge.name}</p>
           </div>
-        )}
-      </div>
+          <Icon name="right" className="text-white/40 shrink-0" />
+        </button>
+      )}
 
       {/* Deload-Hinweis (autoreguliert) */}
       {data.deloadDue && (

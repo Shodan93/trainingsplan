@@ -1,3 +1,5 @@
+import { loadStreakSource, weekStreakFrom } from '../lib/streakData'
+import { WeekStreak } from '../lib/streaks'
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -54,7 +56,7 @@ export default function WorkoutRun() {
   const wakeRef = useRef<WakeLockSentinel | null>(null)
 
   const [summary, setSummary] = useState<null | {
-    xp: number; volume: number; streak: number; level: number; badges: Badge[]; tip: string; corrected: boolean
+    xp: number; volume: number; weeks: WeekStreak | null; level: number; badges: Badge[]; tip: string; corrected: boolean
   }>(null)
 
   // Dynamic Double Progression: Vorschlag Gewicht erhöhen (up) oder reduzieren (down)
@@ -365,16 +367,19 @@ export default function WorkoutRun() {
       vibrate([100, 60, 100, 60, 200])
 
       const didIncrease = progressed.current.size > 0
-      const [stats, week, tip1, allBadges] = await Promise.all([
-        getStats(profile.id), getWeeklyTarget(profile.id, isoWeekStart()), tipOfTheDay(), getBadges()
+      const [stats, week, tip1, allBadges, streakSrc] = await Promise.all([
+        getStats(profile.id), getWeeklyTarget(profile.id, isoWeekStart()), tipOfTheDay(), getBadges(),
+        loadStreakSource(profile.id).catch(() => null)
       ])
+      if (streakSrc && week) streakSrc.targets[isoWeekStart()] = week.target_workouts
+      const weeks = streakSrc ? weekStreakFrom(streakSrc, week?.target_workouts ?? 4) : null
       const newCodes = stats ? await evaluateBadges(profile.id, stats, {
         totalVolume: res.total_volume, isDeload: session?.is_deload ?? false,
         startedHour: session ? new Date(session.started_at).getHours() : 12,
         didIncrease, weeklyAchieved: week?.achieved ?? false
       }) : []
       setSummary({
-        xp: res.xp_earned, volume: res.total_volume, streak: stats?.current_streak ?? res.streak, level: stats?.level ?? res.level,
+        xp: res.xp_earned, volume: res.total_volume, weeks, level: stats?.level ?? res.level,
         badges: allBadges.filter(b => newCodes.includes(b.code)), tip: tip1?.text ?? '', corrected
       })
     } catch (e) {
@@ -698,9 +703,22 @@ export default function WorkoutRun() {
             <div className="grid grid-cols-2 gap-3">
               <SumBox icon="bolt" v={`+${summary.xp}`} l="XP verdient" />
               <SumBox icon="medal" v={`Level ${summary.level}`} l="dein Level" />
-              <SumBox icon="flame" v={`${summary.streak}`} l="Tage Serie" />
+              <SumBox icon="trophy" v={summary.weeks ? `${summary.weeks.thisWeek.done}/${summary.weeks.thisWeek.target}` : '–'} l="Trainings diese Woche" />
               <SumBox icon="dumbbell" v={`${fmtInt(summary.volume)} kg`} l="Volumen" />
             </div>
+            {summary.weeks?.thisWeek.met && (
+              <div className="rounded-2xl border border-accent/40 bg-accent/[0.12] p-3 flex items-center gap-3 animate-pop">
+                <span className="w-11 h-11 rounded-full bg-accent text-on-accent grid place-items-center shrink-0 ring-4 ring-accent/20">
+                  <Icon name="trophy" size={22} strokeWidth={2.2} />
+                </span>
+                <div>
+                  <p className="font-bold font-display leading-snug">Wochenziel geschafft!</p>
+                  <p className="text-sm text-white/75">
+                    {summary.weeks.current > 1 ? `${summary.weeks.current} Wochen in Folge durchgezogen.` : 'Die Woche ist durchgezogen.'}
+                  </p>
+                </div>
+              </div>
+            )}
             {summary.corrected && (
               <p className="text-xs text-white/60">Das Training war länger offen – als Dauer zählt die Zeit bis zum letzten Satz.</p>
             )}

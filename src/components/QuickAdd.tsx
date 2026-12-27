@@ -1,3 +1,4 @@
+import { loadWeighStreak } from '../lib/streakData'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -102,7 +103,10 @@ function WeightPane({ uid, last, todayEntry, onDone }: {
     } else {
       const { row, queued } = await addWeightLog(uid, w)
       onDone()
-      toast(queued ? `${fmtNum(w)} kg ohne Netz gespeichert – wird nachgesendet` : `${fmtNum(w)} kg eingetragen`,
+      // Serie gleich mit zurückmelden (ohne Netz lässt sie sich nicht bestimmen – dann ohne)
+      const streak = await loadWeighStreak(uid, [row.measured_at]).then(s => s.current).catch(() => 0)
+      const serie = streak >= 2 ? ` · ${streak} Tage in Folge` : streak === 1 ? ' · Serie gestartet' : ''
+      toast(queued ? `${fmtNum(w)} kg ohne Netz gespeichert – wird nachgesendet` : `${fmtNum(w)} kg eingetragen${serie}`,
         { undo: async () => { await deleteWeightLog(row.id); onDone() } })
     }
   }
