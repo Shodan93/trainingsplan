@@ -228,8 +228,15 @@ export async function lastSetTime(sessionId: string): Promise<string | null> {
 }
 export async function deleteSession(sessionId: string) {
   outbox.discard(o => o.table === 'set_logs' && o.row.session_id === sessionId)
-  const { error } = await supabase.from('workout_sessions').delete().eq('id', sessionId)
+  // Sätze ausdrücklich zuerst löschen – nicht darauf verlassen, dass die Datenbank sie mitnimmt
+  check((await supabase.from('set_logs').delete().eq('session_id', sessionId)).error)
+  // select(): nur so zeigt sich, ob wirklich etwas gelöscht wurde (sonst meldet der Server stillen Erfolg)
+  const { data, error } = await supabase.from('workout_sessions').delete().eq('id', sessionId).select('id')
   check(error)
+  if (!data?.length) {
+    const { data: still } = await supabase.from('workout_sessions').select('id').eq('id', sessionId).maybeSingle()
+    if (still) throw new Error('Das Training konnte nicht gelöscht werden.')
+  }
 }
 export async function updateSession(sessionId: string, patch: Partial<WorkoutSession>) {
   const { error } = await supabase.from('workout_sessions').update(patch).eq('id', sessionId)

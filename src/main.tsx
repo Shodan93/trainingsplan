@@ -26,12 +26,18 @@ const queryClient = new QueryClient({
   }
 })
 
-// Neue Version: nicht still im Hintergrund liegen lassen (die App sah sonst
-// tagelang „alt" aus) und nicht mitten im Training neu laden – stattdessen
-// ein Hinweis mit „Aktualisieren".
+// Neue Version: von selbst übernehmen, sobald es nicht stört – sonst lief die App
+// tagelang „alt" weiter, weil der Hinweis übersehen wurde. Nur mitten im Training oder
+// bei offenem Eingabe-Sheet wird gewartet (mit Hinweis) und danach nachgeholt.
+const busy = () => /^\/(workout\/run|ausdauer\/live)/.test(location.pathname)
+  || !!document.querySelector('[role="dialog"], [role="alertdialog"]')
+let updateTimer: number | undefined
 const updateSW = registerSW({
   onNeedRefresh() {
+    if (!busy()) { updateSW(true); return }
     toast('Neue Version verfügbar', { kind: 'info', actionLabel: 'Aktualisieren', ms: 10 * 60_000, undo: () => updateSW(true) })
+    window.clearInterval(updateTimer)
+    updateTimer = window.setInterval(() => { if (!busy()) { window.clearInterval(updateTimer); updateSW(true) } }, 5000)
   },
   onRegisteredSW(_url, reg) {
     if (!reg) return

@@ -659,38 +659,42 @@ export default function WorkoutRun() {
         </Modal>
       )}
 
-      {/* Fertig: abschließen, weiter trainieren oder ohne Speichern abbrechen */}
+      {/* Fertig: speichern, weiter trainieren oder ohne Speichern abbrechen – drei gleich klare Wege */}
       {incomplete && (
-        <Modal open onClose={() => setIncomplete(null)} title={incomplete.length ? 'Noch offene Sätze' : 'Training beenden?'}>
+        <Modal open onClose={() => setIncomplete(null)} title="Training beenden">
           <div className="space-y-4">
-            {incomplete.length > 0 ? (
-              <>
-                <p className="text-white/80 text-sm">Tippe eine Übung an, um direkt hinzuspringen – oder beende das Training so.</p>
-                <div className="space-y-2">
+            <p className="text-sm text-white/80 flex items-center gap-2">
+              <Icon name={incomplete.length ? 'info' : 'check'} size={18} className={cls('shrink-0', incomplete.length ? 'text-accent' : 'text-success')} />
+              {incomplete.length
+                ? <span><b>{doneSets} von {totalSets} Sätzen</b> erledigt. Gespeichert wird, was abgehakt ist.</span>
+                : <span>Alle {totalSets} Sätze sind erledigt.</span>}
+            </p>
+            <div className="space-y-2">
+              <button className="btn-accent w-full !min-h-[54px] text-base" disabled={finishing} onClick={() => { setIncomplete(null); doFinish() }}>
+                <Icon name="check" size={18} /> Training speichern
+              </button>
+              <button className="btn-ghost w-full !min-h-[50px]" onClick={() => setIncomplete(null)}>
+                <Icon name="play" size={16} /> Weiter trainieren
+              </button>
+              <button className="w-full min-h-[50px] rounded-xl border border-danger/50 bg-danger/10 text-danger font-semibold flex items-center justify-center gap-2 active:scale-[0.98] transition"
+                onClick={() => { setIncomplete(null); discard() }}>
+                <Icon name="trash" size={16} /> Abbrechen – nicht speichern
+              </button>
+            </div>
+            {incomplete.length > 0 && (
+              <div>
+                <p className="eyebrow mb-2">Noch offen · antippen zum Hinspringen</p>
+                <div className="space-y-1.5">
                   {incomplete.map(m => (
                     <button key={m.index} onClick={() => { goto(m.index); setIncomplete(null) }}
-                      className="w-full min-h-[52px] rounded-xl bg-surface2 border border-white/[0.07] px-3.5 text-left flex items-center justify-between gap-3 active:scale-[0.99]">
-                      <span className="font-semibold min-w-0 truncate">{m.name}</span>
-                      <span className="text-sm text-white/60 shrink-0">{m.missing} offen</span>
+                      className="w-full min-h-[44px] rounded-xl bg-surface2 border border-white/[0.07] px-3.5 text-left flex items-center justify-between gap-3 active:scale-[0.99]">
+                      <span className="text-sm font-semibold min-w-0 truncate">{m.name}</span>
+                      <span className="text-xs text-white/60 shrink-0">{m.missing} offen</span>
                     </button>
                   ))}
                 </div>
-              </>
-            ) : (
-              <p className="text-white/80 text-sm flex items-center gap-2">
-                <Icon name="check" size={18} className="text-success shrink-0" /> Alle {totalSets} Sätze sind erledigt.
-              </p>
+              </div>
             )}
-            <div className="space-y-2">
-              <button className="btn-accent w-full !min-h-[52px]" disabled={finishing} onClick={() => { setIncomplete(null); doFinish() }}>
-                <Icon name="check" size={18} /> {incomplete.length ? 'Trotzdem beenden' : 'Abschließen und speichern'}
-              </button>
-              <button className="btn-ghost w-full" onClick={() => setIncomplete(null)}>Weiter trainieren</button>
-              <button className="w-full min-h-[44px] text-sm text-danger font-semibold flex items-center justify-center gap-2"
-                onClick={() => { setIncomplete(null); discard() }}>
-                <Icon name="trash" size={16} /> Training abbrechen – nichts speichern
-              </button>
-            </div>
           </div>
         </Modal>
       )}
@@ -730,8 +734,11 @@ export default function WorkoutRun() {
 
       {/* Zusammenfassung */}
       {summary && (
-        <Modal open onClose={finishAndGoHome} title="Training abgeschlossen">
+        <Modal open onClose={finishAndGoHome} title="Training gespeichert">
           <div className="space-y-4">
+            <p className="text-sm text-success flex items-center gap-2 -mt-2">
+              <Icon name="check" size={18} /> Dein Training ist gespeichert. Alles Weitere hier ist freiwillig.
+            </p>
             <div className="grid grid-cols-2 gap-3">
               <SumBox icon="bolt" v={`+${summary.xp}`} l="XP verdient" />
               <SumBox icon="medal" v={`Level ${summary.level}`} l="dein Level" />
@@ -768,7 +775,9 @@ export default function WorkoutRun() {
             )}
 
             <div className="rounded-2xl bg-surface2 p-4">
-              <p className="font-semibold mb-2">Wie war dein Training?</p>
+              <p className="font-semibold mb-2 flex items-baseline justify-between gap-2">
+                Wie war dein Training? <span className="text-xs font-medium text-white/50">optional</span>
+              </p>
               <div className="flex justify-between gap-1 mb-3">
                 {MOODS.map(m => (
                   <button key={m.v} onClick={() => setMood(m.v)} aria-pressed={mood === m.v} aria-label={m.l}
@@ -787,7 +796,7 @@ export default function WorkoutRun() {
               <p className="text-sm text-white/80 flex gap-2"><Icon name="info" size={18} className="text-primary mt-0.5" /><span>{summary.tip}</span></p>
             )}
             <AsyncButton className="btn-primary w-full" onClick={finishAndGoHome} busyLabel="Speichern…">
-              {mood || diaryText.trim() ? 'Speichern und zur Startseite' : 'Zur Startseite'}
+              {mood || diaryText.trim() ? 'Bewertung speichern und schließen' : 'Fertig'}
             </AsyncButton>
           </div>
         </Modal>
