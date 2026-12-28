@@ -127,6 +127,7 @@ export default function WorkoutRun() {
   useEffect(() => { load() }, [load])
 
   const ex = exs[idx]
+  const next = idx < exs.length - 1 ? exs[idx + 1] : null
 
   // Timer-Takt – Restzeit aus Endzeitstempel berechnen
   useEffect(() => {
@@ -334,8 +335,7 @@ export default function WorkoutRun() {
     const miss = exs
       .map((e, index) => ({ index, name: e.name, missing: (rows[e.id] ?? []).filter(r => !r.completed).length }))
       .filter(m => m.missing > 0)
-    if (miss.length) { setIncomplete(miss); return }
-    doFinish()
+    setIncomplete(miss)
   }
   // Von „Heute" aus („Abschließen" bei vergessenem Training) direkt in den Abschluss
   const autoFinish = useRef(params.get('abschluss') === '1')
@@ -402,14 +402,14 @@ export default function WorkoutRun() {
 
   async function discard() {
     if (!await confirmDialog({
-      title: 'Training verwerfen?', body: 'Alle Sätze dieses Trainings werden gelöscht. Das lässt sich nicht rückgängig machen.',
-      confirm: 'Verwerfen', danger: true
+      title: 'Training abbrechen?', body: 'Das Training wird nicht gespeichert, alle Sätze werden gelöscht. Das lässt sich nicht rückgängig machen.',
+      confirm: 'Abbrechen und löschen', cancel: 'Weiter trainieren', danger: true
     })) return
     try {
       await deleteSession(sessionId!)
       invalidateAll()
-      toast('Training verworfen')
-      nav('/workout')
+      toast('Training abgebrochen – nichts gespeichert')
+      nav('/workout', { replace: true })
     } catch (e) { toastError(e) }
   }
 
@@ -460,6 +460,23 @@ export default function WorkoutRun() {
           </p>
         )}
         {session?.is_deload && <p className="text-xs text-accent mt-1 px-2">Deload – Gewichte etwa 50 %</p>}
+        {/* Immer sichtbar: was nach dieser Übung kommt */}
+        {exs.length > 0 && (next ? (
+          <button onClick={() => goto(idx + 1)} data-testid="naechste-uebung" aria-label={`Danach: ${next.name}`}
+            className="w-full mt-2 px-2 min-h-[40px] flex items-center gap-2 text-left rounded-xl active:bg-white/[0.05] transition">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-white/50 shrink-0">Danach</span>
+            <span className="flex-1 min-w-0 text-sm font-semibold truncate">{next.name}</span>
+            <span className="text-xs text-white/60 tabular-nums shrink-0">
+              {next.sets}×{next.rep_min === next.rep_max ? next.rep_min : `${next.rep_min}–${next.rep_max}`}
+              {next.target_weight != null && <> · {fmtWeight(next.target_weight, next.unit)}</>}
+            </span>
+            <Icon name="right" size={16} className="text-white/40 shrink-0" />
+          </button>
+        ) : (
+          <p className="mt-2 px-2 min-h-[40px] flex items-center gap-2 text-sm text-white/60" data-testid="naechste-uebung">
+            <Icon name="trophy" size={16} className="text-accent" /> Letzte Übung – danach ist das Training geschafft
+          </p>
+        ))}
       </header>
 
       <main className="flex-1 px-4 py-4 pb-56 md:pb-40">
@@ -642,23 +659,37 @@ export default function WorkoutRun() {
         </Modal>
       )}
 
-      {/* Abschluss-Übersicht bei offenen Sätzen */}
+      {/* Fertig: abschließen, weiter trainieren oder ohne Speichern abbrechen */}
       {incomplete && (
-        <Modal open onClose={() => setIncomplete(null)} title="Noch offene Sätze">
+        <Modal open onClose={() => setIncomplete(null)} title={incomplete.length ? 'Noch offene Sätze' : 'Training beenden?'}>
           <div className="space-y-4">
-            <p className="text-white/80 text-sm">Tippe eine Übung an, um direkt hinzuspringen – oder beende das Training so.</p>
+            {incomplete.length > 0 ? (
+              <>
+                <p className="text-white/80 text-sm">Tippe eine Übung an, um direkt hinzuspringen – oder beende das Training so.</p>
+                <div className="space-y-2">
+                  {incomplete.map(m => (
+                    <button key={m.index} onClick={() => { goto(m.index); setIncomplete(null) }}
+                      className="w-full min-h-[52px] rounded-xl bg-surface2 border border-white/[0.07] px-3.5 text-left flex items-center justify-between gap-3 active:scale-[0.99]">
+                      <span className="font-semibold min-w-0 truncate">{m.name}</span>
+                      <span className="text-sm text-white/60 shrink-0">{m.missing} offen</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="text-white/80 text-sm flex items-center gap-2">
+                <Icon name="check" size={18} className="text-success shrink-0" /> Alle {totalSets} Sätze sind erledigt.
+              </p>
+            )}
             <div className="space-y-2">
-              {incomplete.map(m => (
-                <button key={m.index} onClick={() => { goto(m.index); setIncomplete(null) }}
-                  className="w-full min-h-[52px] rounded-xl bg-surface2 border border-white/[0.07] px-3.5 text-left flex items-center justify-between gap-3 active:scale-[0.99]">
-                  <span className="font-semibold min-w-0 truncate">{m.name}</span>
-                  <span className="text-sm text-white/60 shrink-0">{m.missing} offen</span>
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              <button className="btn-primary flex-1" onClick={() => setIncomplete(null)}>Weiter trainieren</button>
-              <button className="btn-ghost flex-1" disabled={finishing} onClick={() => { setIncomplete(null); doFinish() }}>Trotzdem beenden</button>
+              <button className="btn-accent w-full !min-h-[52px]" disabled={finishing} onClick={() => { setIncomplete(null); doFinish() }}>
+                <Icon name="check" size={18} /> {incomplete.length ? 'Trotzdem beenden' : 'Abschließen und speichern'}
+              </button>
+              <button className="btn-ghost w-full" onClick={() => setIncomplete(null)}>Weiter trainieren</button>
+              <button className="w-full min-h-[44px] text-sm text-danger font-semibold flex items-center justify-center gap-2"
+                onClick={() => { setIncomplete(null); discard() }}>
+                <Icon name="trash" size={16} /> Training abbrechen – nichts speichern
+              </button>
             </div>
           </div>
         </Modal>

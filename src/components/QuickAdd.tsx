@@ -51,17 +51,19 @@ function Sheet({ wanted }: { wanted: QuickTab | null }) {
 
   const last = weights[0] ?? null
   const todayEntry = weights.find(w => localDateISO(new Date(w.measured_at)) === today) ?? null
-  // Morgens ohne Wiege-Eintrag öffnet sich „Gewicht", sonst „Kalorien"
-  const [tab, setTab] = useState<QuickTab>(wanted ?? 'Kalorien')
+  // Einmal am Tag zuerst das Gewicht: solange heute noch nicht gewogen wurde, öffnet der
+  // Plus-Knopf „Gewicht" – danach immer „Kalorien". Ein gezielter Aufruf geht vor.
+  const [tab, setTab] = useState<QuickTab>(wanted ?? (data && !todayEntry ? 'Gewicht' : 'Kalorien'))
   const [autoTab, setAutoTab] = useState(wanted == null)
   useEffect(() => {
     if (!autoTab || !data) return
     setAutoTab(false)
-    if (!todayEntry && new Date().getHours() < 11 && data.weights.length) setTab('Gewicht')
+    setTab(todayEntry ? 'Kalorien' : 'Gewicht')
   }, [autoTab, data, todayEntry])
 
   const refresh = () => ['quick', 'calories', 'weight', 'today'].forEach(k => qc.invalidateQueries({ queryKey: [k] }))
-  const go = (to: string) => { closeQuick(); nav(to) }
+  // replace: der Verlaufseintrag des Sheets wird zur Zielseite – so führt „Zurück" sauber zur Ausgangsseite
+  const go = (to: string) => { closeQuick(); nav(to, { replace: true }) }
 
   const ACTIONS = [
     { icon: 'scan', label: 'Scannen', to: '/kalorien?add=scan' },

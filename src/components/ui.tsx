@@ -91,10 +91,65 @@ function unlockBodyScroll() {
   if (bodyLocks === 0) document.body.style.overflow = ''
 }
 
+// Zurück-Geste / Zurück-Taste schließt das oberste Sheet, statt die Seite zu verlassen.
+// Ein offenes Sheet legt dafür einen Verlaufseintrag an (gleiche Adresse, Zähler `sheet`).
+// Wird es über die Oberfläche geschlossen, bleibt der Eintrag stehen und wird vom nächsten
+// Sheet wiederverwendet – die App ruft dabei nie selbst history.back() auf, denn das läuft
+// zeitversetzt und würde mit einer direkt folgenden Navigation kollidieren. Trifft „Zurück"
+// auf so einen verwaisten Eintrag, wird er übersprungen, damit kein Schritt ins Leere geht.
+type Layer = { close: () => void; popped: boolean }
+const layers: Layer[] = []
+const sheetDepth = () => Number((history.state as { sheet?: number } | null)?.sheet ?? 0)
+let curDepth = 0      // Zähler des Eintrags, auf dem wir gerade stehen
+let skipping = false  // wir laufen gerade über verwaiste Einträge zurück
+if (typeof window !== 'undefined') {
+  curDepth = sheetDepth()
+  // Navigationen der App mitbekommen (pushState/replaceState lösen kein Ereignis aus)
+  for (const fn of ['pushState', 'replaceState'] as const) {
+    const orig = history[fn].bind(history)
+    history[fn] = (...args: Parameters<History['pushState']>) => { orig(...args); curDepth = sheetDepth() }
+  }
+  window.addEventListener('popstate', () => {
+    const prev = curDepth
+    const depth = sheetDepth()
+    curDepth = depth
+    if (skipping) {
+      if (depth > layers.length) history.back(); else skipping = false
+      return
+    }
+    // Zurück bei offenem Sheet: genau dieses schließen
+    if (layers.length > depth) {
+      while (layers.length > depth) { const l = layers.pop()!; l.popped = true; l.close() }
+      return
+    }
+    // Auf einem verwaisten Eintrag gelandet (z. B. von der Folgeseite zurück): überspringen
+    if (depth > layers.length) { skipping = true; history.back(); return }
+    // Einen verwaisten Eintrag nach unten verlassen, ohne dass ein Sheet offen war:
+    // der Schritt hätte sichtbar nichts getan – also den eigentlichen Schritt zurück nachholen
+    if (prev > depth) { skipping = true; history.back() }
+  })
+}
+export function useBackClose(open: boolean, onClose: () => void) {
+  const latest = useRef(onClose)
+  latest.current = onClose
+  useEffect(() => {
+    if (!open) return
+    const layer: Layer = { close: () => latest.current(), popped: false }
+    layers.push(layer)
+    // verwaisten Eintrag obenauf wiederverwenden, sonst einen neuen anlegen
+    if (sheetDepth() < layers.length) history.pushState({ ...(history.state ?? {}), sheet: layers.length }, '')
+    return () => {
+      const i = layers.indexOf(layer)
+      if (i >= 0) layers.splice(i, 1)
+    }
+  }, [open])
+}
+
 // Mit `footer` bleibt der untere Bereich fest stehen (Daumenzone) und nur der Inhalt scrollt.
 export function Modal({ open, onClose, title, children, footer }: {
   open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode
 }) {
+  useBackClose(open, onClose)
   useEffect(() => {
     if (open) {
       lockBodyScroll()
@@ -270,6 +325,7 @@ export function ConfirmHost() {
     (fn) => { confirmSubs.add(fn); return () => { confirmSubs.delete(fn) } },
     () => confirmState
   )
+  useBackClose(!!st, () => { if (confirmState) { confirmState.resolve(false); confirmState = null; emitConfirm() } })
   if (!st) return null
   const done = (ok: boolean) => { st.resolve(ok); confirmState = null; emitConfirm() }
   return (
